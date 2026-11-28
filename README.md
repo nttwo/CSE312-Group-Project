@@ -3,9 +3,10 @@ CSE312 2026 - Group Project
 
 ## Run locally
 
-Needs Docker with Docker Compose. From the repo root:
+Needs Docker with Docker Compose. From the repo root, copy the example env file first (one time):
 
 ```
+cp .env.example .env
 docker compose up --build
 ```
 
@@ -16,9 +17,10 @@ Stop it with `docker compose down` (add `-v` to also delete the database volume)
 
 Services:
 - `nginx`: reverse proxy, the only service with a published port (8080). Config: `nginx/default.conf`.
-  `/ws` is forwarded as a WebSocket; everything else goes to the app.
+  `/register`, `/login`, `/logout`, and `/me` go to `auth`; `/ws` is forwarded as a WebSocket to `app`; everything else goes to `app`.
+- `auth`: Go + Gin authentication service (port 8080 inside the compose network), managing user registration/login (`bcrypt` + Postgres), persistent RS256 signing keys (`auth_keys`), and JWT cookies.
 - `app`: Go server using the Gin web framework, on port 8080 inside the compose network, reachable only through nginx.
-  It serves the game page on `/` and the game connection on `/ws` (gorilla/websocket).
+  It serves the game page on `/` and the authenticated game connection on `/ws` (gorilla/websocket, verified via `auth`'s RS256 public key).
 - `db`: Postgres, reachable only from inside the compose network (no published port).
 
 Settings (in `docker-compose.yml`, under `app`):

@@ -7,7 +7,7 @@
   const TURN_KEYS = 2.6;       // radians per second with arrow keys
   const MOUSE = 0.0025;        // radians per pixel of mouse movement
 
-  let ws, myId = 0, digits = 3, mapRows = [];
+  let ws, myId = 0, digits = 3, mapRows = [], mazeBuilt = false, inputTimer = null;
   let yaw = 0, typed = "", lockedMs = 0, lastMsgText = "";
   let dead = false, deathRemainingMs = 0, deathReceivedAt = 0;
   const keys = {};
@@ -102,12 +102,18 @@
   }
 
   // ---------- network ----------
-  function connect(name) {
+  function connect() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    ws = new WebSocket(proto + "://" + location.host + "/ws?name=" + encodeURIComponent(name));
+    let welcomed = false;
+    ws = new WebSocket(proto + "://" + location.host + "/ws");
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
-      if (m.t === "welcome") { myId = m.id; digits = m.digits; mapRows = m.map; buildMaze(mapRows); return; }
+      if (m.t === "welcome") {
+        welcomed = true;
+        myId = m.id; digits = m.digits; mapRows = m.map;
+        if (!mazeBuilt) { buildMaze(mapRows); mazeBuilt = true; }
+        return;
+      }
       if (m.t !== "state") return;
       lastMsgText = e.data;
       const now = performance.now();
@@ -144,8 +150,17 @@
       for (const ev of m.events || []) feed(ev);
       if (m.board) drawBoard(m.board);
     };
-    ws.onclose = () => feed("Disconnected from the server. Reload to rejoin.");
-    setInterval(sendInput, 50);
+    ws.onclose = () => {
+      clearInterval(inputTimer);
+      if (!welcomed) {
+        $("start").hidden = false;
+        checkSession().then(() => setAuthMsg("Session expired or unauthorized. Please log in.", false));
+        return;
+      }
+      feed("Disconnected from the server. Reload to rejoin.");
+    };
+    clearInterval(inputTimer);
+    inputTimer = setInterval(sendInput, 50);
   }
   let lastSpawns = -1;
   function sendInput() {
@@ -184,7 +199,7 @@
     if (typed.length >= digits) { sendGuess(typed); typed = ""; }
   }
   addEventListener("keydown", (e) => {
-    if (document.activeElement === $("name")) return;
+    if (!$("start").hidden) return;
     const k = e.key.toLowerCase();
     if (/^[0-9]$/.test(e.key)) { typeDigit(e.key); e.preventDefault(); return; }
     if (e.key === "Backspace") { typed = typed.slice(0, -1); e.preventDefault(); return; }
@@ -210,9 +225,84 @@
   renderer.domElement.addEventListener("touchend", (e) => { for (const t of e.changedTouches) { const s = touches.get(t.identifier); if (s && s.left) Object.assign(touchMove, { f: false, b: false, l: false, r: false }); touches.delete(t.identifier); } });
   [..."1234567890", "⌫"].forEach(d => { const b = document.createElement("button"); b.textContent = d; b.type = "button"; b.addEventListener("click", () => d === "⌫" ? typed = typed.slice(0, -1) : typeDigit(d)); $("pad").appendChild(b); });
 
+  // ---------- auth & start ----------
+  let authMode = "login", csrfToken = "";
+  function setAuthMsg(text, ok) {
+    const el = $("authMsg");
+    el.textContent = text || "";
+    el.classList.toggle("ok", !!ok);
+  }
+  function setAuthMode(mode) {
+    authMode = mode;
+    $("tabLogin").classList.toggle("active", mode === "login");
+    $("tabRegister").classList.toggle("active", mode === "register");
+    $("authSubmit").textContent = mode === "login" ? "Log in" : "Create account";
+    $("authPass").autocomplete = mode === "login" ? "current-password" : "new-password";
+    setAuthMsg("", false);
+  }
+  async function checkSession() {
+    try {
+      const res = await fetch("/me", { credentials: "same-origin" });
+      if (res.ok) {
+        const data = await res.json();
+        csrfToken = data.csrfToken || "";
+        $("loggedUser").textContent = data.username;
+        $("hudUser").textContent = data.username;
+        $("authBox").hidden = true;
+        $("playBox").hidden = false;
+        return true;
+      }
+    } catch (_) {}
+    csrfToken = "";
+    $("loggedUser").textContent = "";
+    $("hudUser").textContent = "---";
+    $("authBox").hidden = false;
+    $("playBox").hidden = true;
+    return false;
+  }
+
+  $("tabLogin").addEventListener("click", () => setAuthMode("login"));
+  $("tabRegister").addEventListener("click", () => setAuthMode("register"));
+  $("authForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const username = $("authUser").value.trim();
+    const password = $("authPass").value;
+    setAuthMsg("", false);
+    try {
+      if (authMode === "register") {
+        const regRes = await fetch("/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username, password }),
+        });
+        const regData = await regRes.json().catch(() => ({}));
+        if (!regRes.ok) { setAuthMsg(regData.error || "Registration failed", false); return; }
+      }
+      const loginRes = await fetch("/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ username, password }),
+      });
+      const loginData = await loginRes.json().catch(() => ({}));
+      if (!loginRes.ok) { setAuthMsg(loginData.error || "Login failed", false); return; }
+      $("authPass").value = "";
+      await checkSession();
+    } catch (_) {
+      setAuthMsg("Could not reach auth server", false);
+    }
+  });
+  $("logoutBtn").addEventListener("click", async () => {
+    await fetch("/logout", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "X-CSRF-Token": csrfToken },
+    }).catch(() => {});
+    await checkSession();
+  });
   $("go").addEventListener("click", start);
-  $("name").addEventListener("keydown", (e) => { if (e.key === "Enter") start(); });
-  function start() { $("start").hidden = true; connect($("name").value.trim() || "Guest"); $("name").blur(); }
+  function start() { $("start").hidden = true; connect(); }
+  checkSession();
 
   // ---------- render loop ----------
   let last = performance.now(), lastDebug = 0;

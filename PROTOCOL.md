@@ -5,7 +5,7 @@ browser client (Teammate 2, `app/public/`). Message shapes are taken from `app/m
 `app/public/game.js`.
 
 **Change rule:** if you change a message, route, claim or env var, change this file in the same PR,
-and both other teammates must approve it.
+and both other teammates must approve it. Every change must also comply with `SECURITY.md` and must not introduce any security concern listed there.
 
 Labels used below:
 - **TODO** = not decided yet.
@@ -15,17 +15,17 @@ Labels used below:
 
 | Path | Goes to | Notes |
 | --- | --- | --- |
-| `POST /register` | auth | fields `username`, `password`. TODO: form or JSON |
-| `POST /login` | auth | sets the `token` cookie on success |
-| `POST /logout` | auth | clears the `token` cookie |
+| `POST /register` | auth | JSON `{"username","password"}` (`Content-Type: application/json`) |
+| `POST /login` | auth | JSON `{"username","password"}`; sets the `token` cookie and returns `csrfToken` on success |
+| `POST /logout` | auth | requires `X-CSRF-Token` header matching JWT `csrf` claim; clears `token` cookie |
+| `GET /me` | auth | verifies `token` cookie; returns `{"authenticated":true,"username","csrfToken"}` or 401 |
 | `GET /`, `/game.js`, `/three.min.js` | app | only these static files are served; anything else is 404 |
 | `GET /ws` | app | WebSocket upgrade (section 3) |
 
-TODO: what `/` does with no cookie (suggest: redirect to the login page).
+The home page `/` renders the login/register form inline when `GET /me` returns 401, and shows `"Logged in as <username>"` with Play / Log out controls when authenticated.
 
-**Usernames.** Auth checks them at register: 3-16 characters of `A-Z a-z 0-9 _` (TODO confirm).
-The game trusts the name inside a valid token, so this check is the only one.
-Don't copy the prototype's 12-character cut in `handleWS`. It goes away once the name comes from the token.
+**Usernames.** Auth enforces 1-12 characters of `A-Z a-z 0-9 _` at register, matching `app/main.go`.
+The game takes the username strictly from the verified JWT `sub` claim.
 
 ## 2. The JWT
 
@@ -33,27 +33,24 @@ Don't copy the prototype's 12-character cut in `handleWS`. It goes away once the
 | --- | --- |
 | Algorithm | RS256 only. Header `{"alg":"RS256","typ":"JWT"}` |
 | Cookie name | `token` |
-| Cookie flags | `HttpOnly; SameSite=Strict; Path=/`, plus `Secure` when deployed (see note) |
-| Claims | `sub` = username (string), `iat`, `exp` (required) |
-| Lifetime | TODO (suggest 24 h) |
-| Private key | Only inside the auth container. Kept in a named volume so it survives restarts. Never committed |
-| Public key | Auth writes `public.pem` to the shared volume `jwt_keys`. It is mounted read-only into app at `JWT_PUBLIC_KEY_PATH` (default `/keys/public.pem`) |
+| Cookie flags | `HttpOnly; SameSite=Strict; Path=/`, plus `Secure` when HTTPS (`X-Forwarded-Proto: https`, `Origin: https://...`, or `COOKIE_SECURE=true`) |
+| Claims | `iss` = `"faceoff-auth"`, `sub` = username (string), `csrf` = 256-bit random hex, `iat`, `exp` (required) |
+| Lifetime | `24h` |
+| Private key | Only inside the auth container (`auth_keys:/keys`). Survives restarts. Never committed |
+| Public key | Internal-only `GET http://auth:8080/public-key` (`AUTH_PUBLIC_KEY_URL`, not exposed by nginx). Fetched once by `app` on startup and cached in memory |
 
 Notes:
-- **`Secure` on localhost.** Chrome and Firefox accept `Secure` cookies on `http://localhost`, but Safari doesn't, so local login can fail in Safari. Auth sets `Secure` only when `COOKIE_SECURE=true`. That is `true` on the server and unset locally.
-- The app never calls auth or the database to check a token. It only verifies with the public key.
+- **`Secure` on localhost.** Chrome and Firefox accept `Secure` cookies on `http://localhost`, but Safari doesn't, so local login can fail in Safari. Auth sets `Secure` only on HTTPS (`X-Forwarded-Proto: https`, `Origin: https://...`) or when `COOKIE_SECURE=true`.
+- The app never calls auth or the database to check a token. It only verifies with the cached public key.
 
 ## 3. WebSocket handshake (`GET /ws`)
 
 URL: `ws://<host>/ws` locally, `wss://<host>/ws` when deployed.
 
-**PLANNED order.** These checks happen in the handler **before** `upgrader.Upgrade` is called, so a bad token can get a real 401:
-1. The `Origin` header's host must equal `Host`. If not, or if there is no `Origin` header: **403**.
-   TODO: keep comparing with `Host`, or compare with `PUBLIC_ORIGIN` (section 6) instead.
-2. The `token` cookie must be present and valid (RS256, good signature, `exp` in the future). If not: **401**. This covers a missing cookie, `alg: none`, HS256, tampering and expiry.
-3. The username is taken from `sub`.
-
-**Today:** the Origin check happens inside `Upgrade` (`CheckOrigin`) and also returns 403. A request with no `Origin` header also gets 403, which includes curl, Postman and most scripts unless you add one, e.g. `-H "Origin: http://localhost:8080"`. Comparing with `Host` works locally and deployed because nginx forwards `Host $http_host`, which keeps the port. There is no token check yet, and the name comes from `/ws?name=<name>`. That parameter is removed when step 2 lands. Once it is, no message or URL may carry a name or username.
+**Check order** (both checks run in `handleWS` **before** `upgrader.Upgrade`, and `CheckOrigin` enforces the same origin rule):
+1. The `Origin` header must be `http` or `https`, its host must equal `Host`, and `http://` origins are rejected when `X-Forwarded-Proto: https`. If not, or if `Origin` is missing: **403**.
+2. The `token` cookie must be present and valid (`RS256`, `iss=faceoff-auth`, good signature, `exp` in the future). If not: **401**. This covers a missing cookie, `alg: none`, `HS256`, tampering, wrong issuer, and expiry.
+3. The username is taken strictly from `sub` (no `?name=` query param or client message may set a username).
 
 **After the upgrade:**
 - Every message, in both directions, is one **text** frame holding one JSON object with a type field `t`.
@@ -207,15 +204,16 @@ TODO (Objective 4): extra debug fields for the grid overlay, e.g. `debug.cells`.
 | --- | --- | --- | --- |
 | `BOTS` | app | 4 | Bots that join (0-8) |
 | `BOT_TYPING_TENTHS` | app | 25 | Bot typing speed, tenths of a digit per second |
-| `PORT` | app | 8080 | Port inside the compose network |
-| `JWT_PUBLIC_KEY_PATH` | app | `/keys/public.pem` | PLANNED |
-| `COOKIE_SECURE` | auth | unset (false) | `true` on the deployed server |
-| `PUBLIC_ORIGIN` | TODO | `http://localhost:8080` locally, `https://cse312.peterlilley.dev` deployed | The site's own origin, read from config, never hard-coded. TODO: which services use it (e.g. the `/ws` origin check, redirects after login) |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | db, auth | see below | see below |
+| `PORT` | app, auth | 8080 | Port inside the compose network |
+| `AUTH_PUBLIC_KEY_URL` | app | `http://auth:8080/public-key` | Internal URL fetched once by `app` at startup |
+| `KEY_DIR` | auth | `/keys` | Directory for persistent RSA keypair (`private.pem`, `public.pem`) |
+| `COOKIE_SECURE` | auth | unset (auto-detected) | Force `Secure` cookie flag if `true` |
+| `PUBLIC_ORIGIN` | TODO | `http://localhost:8080` locally, `https://cse312.peterlilley.dev` deployed | The site's own origin, read from config, never hard-coded. |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | db, auth | `.env` (from `.env.example`) | Required via `.env` (no secrets or fallbacks in `docker-compose.yml`) |
 
-**Database credentials.**
-- **Today:** `docker-compose.yml` hard-codes `POSTGRES_USER: hotpotato`, `POSTGRES_PASSWORD: devpassword`, `POSTGRES_DB: hotpotato`.
-- **PLANNED:** graders clone the repo and run `docker compose up` with no `.env`, and Postgres won't start without a password. So `docker-compose.yml` keeps a committed default that only works locally, in the form `${POSTGRES_PASSWORD:-devpassword}`, which means "the value from `.env` if set, otherwise `devpassword`". On the deployed server, a real `.env`, which is never committed, overrides it. A committed `.env.example` lists every variable with its local value. The database publishes no port, so the default can't be reached from outside.
+**Database credentials (see `SECURITY.md`).**
+- No password or fallback secret (such as `:-devpassword`) may appear in `docker-compose.yml` or source code.
+- `.env.example` is committed with placeholder values (`changeMe`). Copy `cp .env.example .env` locally before running `docker compose up --build`; `.env` stays gitignored and is replaced with a strong password in production. The database publishes no port.
 
 ## 7. Open questions
 

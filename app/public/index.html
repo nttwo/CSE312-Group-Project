@@ -31,10 +31,20 @@
   #start { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(20,17,31,.92); z-index: 5; }
   #start .card { max-width: 520px; padding: 24px; line-height: 1.5; }
   #start h1 { margin: 0 0 8px; font-size: 40px; color: var(--hot); }
-  #start input, #start button { font: inherit; font-size: 18px; padding: 8px 12px; border-radius: 8px; border: 2px solid var(--muted); }
-  #start button { background: var(--hot); color: var(--ink); border-color: var(--hot); cursor: pointer; }
+  #start input, #start button { font: inherit; font-size: 18px; padding: 8px 12px; border-radius: 8px; border: 2px solid var(--muted); background: rgba(255,246,224,.08); color: var(--paper); }
+  #start input::placeholder { color: var(--muted); }
+  #start button { background: var(--hot); color: var(--ink); border-color: var(--hot); cursor: pointer; font-weight: bold; }
+  #start button.secondary { background: transparent; color: var(--paper); border-color: var(--muted); font-weight: normal; }
+  #start .tabs { display: flex; gap: 8px; margin: 14px 0 10px; }
+  #start .tabs button { flex: 1; background: transparent; color: var(--muted); border-color: var(--muted); font-size: 15px; padding: 6px 10px; }
+  #start .tabs button.active { background: rgba(255,159,67,.18); color: var(--hot); border-color: var(--hot); }
+  #authForm { display: flex; flex-direction: column; gap: 10px; }
+  #authMsg { min-height: 20px; margin-top: 8px; font-size: 14px; color: var(--bad); }
+  #authMsg.ok { color: var(--good); }
+  .auth-status { margin: 14px 0 10px; font-size: 17px; }
+  .auth-status b { color: var(--good); }
   #start ul { padding-left: 20px; color: var(--muted); }
-  #start[hidden] { display: none; }
+  #start[hidden], #authBox[hidden], #playBox[hidden] { display: none; }
   #pad { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: none; grid-template-columns: repeat(5, 48px); gap: 6px; z-index: 3; }
   #pad button { height: 44px; font-size: 20px; border-radius: 8px; border: 0; background: rgba(255,246,224,.85); color: var(--ink); }
   @media (pointer: coarse) { #pad { display: grid; } #me { bottom: 130px; } }
@@ -51,14 +61,29 @@
       <li>Press <b>`</b> (backtick) to see exactly what the server sends you.</li>
       <li>Open a second tab or a second computer on the same network to duel a human.</li>
     </ul>
-    <p><input id="name" maxlength="12" placeholder="Your name" autocomplete="off"> <button id="go" type="button">Play</button></p>
+    <div id="authBox">
+      <div class="tabs">
+        <button id="tabLogin" type="button" class="active">Log in</button>
+        <button id="tabRegister" type="button">Register</button>
+      </div>
+      <form id="authForm">
+        <input id="authUser" maxlength="12" placeholder="Username (letters, numbers, _)" autocomplete="username" required>
+        <input id="authPass" type="password" placeholder="Password (8+ chars: A-Z, a-z, 0-9)" autocomplete="current-password" required>
+        <button id="authSubmit" type="submit">Log in</button>
+      </form>
+      <div id="authMsg"></div>
+    </div>
+    <div id="playBox" hidden>
+      <p class="auth-status">Logged in as <b id="loggedUser"></b></p>
+      <p><button id="go" type="button">Play</button> <button id="logoutBtn" type="button" class="secondary">Log out</button></p>
+    </div>
   </div>
 </div>
 
 <div class="hud" id="cross"></div>
 <div class="hud" id="board"></div>
 <div class="hud" id="feed"></div>
-<div class="hud" id="me">Your code <b id="mycode">---</b> &nbsp; Score <b id="score">0</b><br>Guess <span id="typed">___</span></div>
+<div class="hud" id="me">User <b id="hudUser">---</b> &nbsp; Your code <b id="mycode">---</b> &nbsp; Score <b id="score">0</b><br>Guess <span id="typed">___</span></div>
 <div id="death" role="status" aria-label="Eliminated; waiting to respawn" hidden>
   <h2>YOU DIED</h2>
   <div id="deathBy" class="killedby">You were tagged</div>

@@ -9,6 +9,7 @@ package main
 //   - So there are no locks around game state at all.
 
 import (
+	"crypto/rsa"
 	"encoding/json"
 	"log"
 	"math"
@@ -179,23 +180,50 @@ func runGame(numBots int, botSpeed float64) {
 	}
 }
 
+func validOrigin(r *http.Request) bool {
+	u, err := url.Parse(r.Header.Get("Origin"))
+	if err != nil || u.Host == "" || u.Host != r.Host {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	if r.Header.Get("X-Forwarded-Proto") == "https" && u.Scheme != "https" {
+		return false
+	}
+	return true
+}
+
 var upgrader = websocket.Upgrader{
 	// Only accept pages served by this same server (blocks other sites from opening sockets as you).
-	CheckOrigin: func(r *http.Request) bool {
-		u, err := url.Parse(r.Header.Get("Origin"))
-		return err == nil && u.Host == r.Host
-	},
+	CheckOrigin: validOrigin,
 }
 
 var nameOK = regexp.MustCompile(`[^A-Za-z0-9_]`)
+var pubKey *rsa.PublicKey
 
 func handleWS(wr http.ResponseWriter, r *http.Request) {
-	name := nameOK.ReplaceAllString(r.URL.Query().Get("name"), "")
+	if !validOrigin(r) {
+		http.Error(wr, "forbidden", http.StatusForbidden)
+		return
+	}
+	cookie, err := r.Cookie("token")
+	if err != nil {
+		http.Error(wr, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	name, err := verifyToken(cookie.Value, pubKey)
+	if err != nil {
+		http.Error(wr, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	name = nameOK.ReplaceAllString(name, "")
 	if len(name) > 12 {
 		name = name[:12]
 	}
 	if name == "" {
-		name = "Guest"
+		http.Error(wr, "unauthorized", http.StatusUnauthorized)
+		return
 	}
 	conn, err := upgrader.Upgrade(wr, r, nil)
 	if err != nil {
@@ -255,6 +283,16 @@ func envInt(k string, d int) int {
 }
 
 func main() {
+	keyURL := os.Getenv("AUTH_PUBLIC_KEY_URL")
+	if keyURL == "" {
+		keyURL = "http://auth:8080/public-key"
+	}
+	var err error
+	pubKey, err = fetchPublicKey(keyURL)
+	if err != nil {
+		log.Fatalf("could not fetch auth public key: %v", err)
+	}
+
 	bots := envInt("BOTS", 4)
 	speed := float64(envInt("BOT_TYPING_TENTHS", 25)) / 10 // digits per second
 	go runGame(bots, speed)

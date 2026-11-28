@@ -222,8 +222,8 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
+# Private keys / certs and local course docs
 docs/
-
-*.pem
-
 keys/
+*.pem
+*.key
