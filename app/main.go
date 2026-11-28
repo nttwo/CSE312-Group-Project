@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
 
@@ -258,12 +259,21 @@ func main() {
 	speed := float64(envInt("BOT_TYPING_TENTHS", 25)) / 10 // digits per second
 	go runGame(bots, speed)
 
-	http.Handle("/", http.FileServer(http.Dir("public")))
-	http.HandleFunc("/ws", handleWS)
+	r := gin.Default() // router with request logging and panic recovery
+	r.SetTrustedProxies(nil)
+
+	// Static client: only these three files are served.
+	r.StaticFile("/", "./public/index.html")
+	r.StaticFile("/game.js", "./public/game.js")
+	r.StaticFile("/three.min.js", "./public/three.min.js")
+
+	// WebSocket endpoint: handleWS is a plain net/http handler, WrapF lets Gin call it.
+	r.GET("/ws", gin.WrapF(handleWS))
+
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
 	}
 	log.Printf("Face-off prototype on http://localhost:%s (bots: %d, bot typing: %.1f digits/s)", port, bots, speed)
-	log.Fatal(http.ListenAndServe(":"+port, nil))
+	log.Fatal(r.Run(":" + port))
 }
