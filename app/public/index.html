@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Face-Off Prototype</title>
+<style>
+  :root { --ink: #1d1a2b; --paper: #fff6e0; --hot: #ff9f43; --bad: #ff5d73; --good: #6be3b0; --muted: #b9b2d6; }
+  html, body { margin: 0; height: 100%; background: #14111f; color: var(--paper); font-family: "Trebuchet MS", system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  .hud { position: fixed; pointer-events: none; }
+  #cross { left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid rgba(255,246,224,.7); border-radius: 50%; }
+  #me { left: 16px; bottom: 16px; font-size: 15px; background: rgba(20,17,31,.7); padding: 10px 14px; border-radius: 10px; line-height: 1.6; }
+  #me b { color: var(--hot); font-size: 20px; letter-spacing: .1em; }
+  #typed { display: inline-block; min-width: 4.5ch; text-align: center; font-size: 28px; letter-spacing: .25em; padding: 2px 8px; border: 2px solid var(--muted); border-radius: 8px; color: var(--paper); }
+  #typed.locked { border-color: var(--bad); color: var(--bad); }
+  #feed { right: 16px; top: 16px; width: 280px; font-size: 14px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
+  #feed div { background: rgba(20,17,31,.75); padding: 4px 10px; border-radius: 8px; }
+  #board { left: 16px; top: 16px; font-size: 13px; background: rgba(20,17,31,.7); padding: 8px 12px; border-radius: 10px; }
+  #board table { border-collapse: collapse; } #board td { padding: 1px 6px; } #board td.n { text-align: right; }
+  #death { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 12px; background: rgba(75, 8, 22, .76); z-index: 4; pointer-events: none;
+    text-align: center; text-shadow: 0 3px 10px rgba(0,0,0,.55); }
+  #death[hidden] { display: none; }
+  #death h2 { font-size: clamp(42px, 10vw, 92px); letter-spacing: .06em; color: #fff0e8; margin: 0; }
+  #death .killedby { font-size: clamp(16px, 4vw, 24px); color: #ffd7cf; }
+  #death .remaining { font-size: clamp(45px, 12vw, 90px); font-weight: bold; font-variant-numeric: tabular-nums; color: #fff; }
+  #death .hint { font-size: 15px; color: #ffd7cf; }
+  #debug { right: 16px; bottom: 16px; width: 360px; max-height: 45vh; overflow: auto; font: 11px ui-monospace, Menlo, monospace; white-space: pre; background: rgba(0,0,0,.75); padding: 8px; border-radius: 8px; color: #cfe3ff; }
+  #debug[hidden] { display: none; }
+  #start { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(20,17,31,.92); z-index: 5; }
+  #start .card { max-width: 520px; padding: 24px; line-height: 1.5; }
+  #start h1 { margin: 0 0 8px; font-size: 40px; color: var(--hot); }
+  #start input, #start button { font: inherit; font-size: 18px; padding: 8px 12px; border-radius: 8px; border: 2px solid var(--muted); }
+  #start button { background: var(--hot); color: var(--ink); border-color: var(--hot); cursor: pointer; }
+  #start ul { padding-left: 20px; color: var(--muted); }
+  #start[hidden] { display: none; }
+  #pad { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: none; grid-template-columns: repeat(5, 48px); gap: 6px; z-index: 3; }
+  #pad button { height: 44px; font-size: 20px; border-radius: 8px; border: 0; background: rgba(255,246,224,.85); color: var(--ink); }
+  @media (pointer: coarse) { #pad { display: grid; } #me { bottom: 130px; } }
+</style>
+</head>
+<body>
+<div id="start">
+  <div class="card">
+    <h1>FACE-OFF</h1>
+    <p>Everyone has a 3-digit code on their forehead. You can only read it when you are close, looking right at them, <i>and they are facing you</i>. Type it before they type yours.</p>
+    <ul>
+      <li>Click the game to look with the mouse (Esc to let go). WASD to move. Arrow keys also turn.</li>
+      <li>Type digits to guess. A wrong guess locks you out for 1.5 s.</li>
+      <li>Press <b>`</b> (backtick) to see exactly what the server sends you.</li>
+      <li>Open a second tab or a second computer on the same network to duel a human.</li>
+    </ul>
+    <p><input id="name" maxlength="12" placeholder="Your name" autocomplete="off"> <button id="go" type="button">Play</button></p>
+  </div>
+</div>
+
+<div class="hud" id="cross"></div>
+<div class="hud" id="board"></div>
+<div class="hud" id="feed"></div>
+<div class="hud" id="me">Your code <b id="mycode">---</b> &nbsp; Score <b id="score">0</b><br>Guess <span id="typed">___</span></div>
+<div id="death" role="status" aria-label="Eliminated; waiting to respawn" hidden>
+  <h2>YOU DIED</h2>
+  <div id="deathBy" class="killedby">You were tagged</div>
+  <div class="hint">Respawning in</div>
+  <div id="deathCount" class="remaining">2.0s</div>
+  <div class="hint">You cannot move or guess during respawn</div>
+</div>
+<div class="hud" id="debug" hidden></div>
+<div id="pad"></div>
+
+<script src="three.min.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
