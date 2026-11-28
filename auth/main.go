@@ -177,7 +177,9 @@ func requireJSON(c *gin.Context) bool {
 }
 
 func setTokenCookie(c *gin.Context, value string, maxAge int) {
-	secure := c.GetHeader("X-Forwarded-Proto") == "https" || strings.HasPrefix(c.GetHeader("Origin"), "https://")
+	secure := os.Getenv("COOKIE_SECURE") == "true" ||
+		c.GetHeader("X-Forwarded-Proto") == "https" ||
+		strings.HasPrefix(c.GetHeader("Origin"), "https://")
 	cookie := &http.Cookie{
 		Name:     "token",
 		Value:    value,
@@ -185,7 +187,7 @@ func setTokenCookie(c *gin.Context, value string, maxAge int) {
 		MaxAge:   maxAge,
 		HttpOnly: true,
 		Secure:   secure,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: http.SameSiteStrictMode,
 	}
 	if maxAge < 0 {
 		cookie.Expires = time.Unix(0, 0)

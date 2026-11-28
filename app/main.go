@@ -180,27 +180,33 @@ func runGame(numBots int, botSpeed float64) {
 	}
 }
 
+func validOrigin(r *http.Request) bool {
+	u, err := url.Parse(r.Header.Get("Origin"))
+	if err != nil || u.Host == "" || u.Host != r.Host {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	if r.Header.Get("X-Forwarded-Proto") == "https" && u.Scheme != "https" {
+		return false
+	}
+	return true
+}
+
 var upgrader = websocket.Upgrader{
 	// Only accept pages served by this same server (blocks other sites from opening sockets as you).
-	CheckOrigin: func(r *http.Request) bool {
-		u, err := url.Parse(r.Header.Get("Origin"))
-		if err != nil || u.Host == "" || u.Host != r.Host {
-			return false
-		}
-		if u.Scheme != "http" && u.Scheme != "https" {
-			return false
-		}
-		if r.Header.Get("X-Forwarded-Proto") == "https" && u.Scheme != "https" {
-			return false
-		}
-		return true
-	},
+	CheckOrigin: validOrigin,
 }
 
 var nameOK = regexp.MustCompile(`[^A-Za-z0-9_]`)
 var pubKey *rsa.PublicKey
 
 func handleWS(wr http.ResponseWriter, r *http.Request) {
+	if !validOrigin(r) {
+		http.Error(wr, "forbidden", http.StatusForbidden)
+		return
+	}
 	cookie, err := r.Cookie("token")
 	if err != nil {
 		http.Error(wr, "unauthorized", http.StatusUnauthorized)
