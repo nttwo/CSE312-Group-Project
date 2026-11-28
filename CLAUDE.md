@@ -1,13 +1,17 @@
-# Hot Potato (CSE312 group project)
+@AGENTS.md
+
+#  FaceOff (CSE312 group project)
 Spec: https://cse312.com/hw/project.html (source of truth)
 Stack: <Go + Gin>, Postgres, nginx, Docker Compose
+Production: https://cse312.peterlilley.dev (deployed by teammate Peter Lilley). Local: http://localhost:8080.
+Never hard-code the domain in code; read it from config.
+
+.env / .env.example, for anything that needs it, e.g. PUBLIC_ORIGIN=https://cse312.peterlilley.dev.
 
 Rules
 - Web framework required. No raw TCP sockets.
 - Auth runs in its own container; nginx sends /register /login /logout to it.
 - JWT signed with RS256; app verifies with the public key only. Reject alg none, HS256, expired.
-- Server is the only source of truth: fuse time, words, pickups, who holds the bomb.
-  Never send the exact fuse time. Send decoys exactly like real players.
 - Escape all user text in HTML. bcrypt for passwords. No DB port exposed.
 
 How to work with me
