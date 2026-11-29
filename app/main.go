@@ -202,6 +202,12 @@ var upgrader = websocket.Upgrader{
 var nameOK = regexp.MustCompile(`[^A-Za-z0-9_]`)
 var pubKey *rsa.PublicKey
 
+// Heartbeat timing (PROTOCOL.md section 3). Variables, not constants, so tests can shorten them.
+var (
+	pingEvery = 20 * time.Second // how often the server pings each client
+	pongWait  = 30 * time.Second // drop the client if no pong arrives within this time
+)
+
 func handleWS(wr http.ResponseWriter, r *http.Request) {
 	if !validOrigin(r) {
 		http.Error(wr, "forbidden", http.StatusForbidden)
@@ -212,12 +218,13 @@ func handleWS(wr http.ResponseWriter, r *http.Request) {
 		http.Error(wr, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	name, err := verifyToken(cookie.Value, pubKey)
+	claims, err := verifyTokenClaims(cookie.Value, pubKey)
 	if err != nil {
 		http.Error(wr, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	name = nameOK.ReplaceAllString(name, "")
+	expires := claims.ExpiresAt.Time // the socket is closed when the login expires
+	name := nameOK.ReplaceAllString(claims.Subject, "")
 	if len(name) > 12 {
 		name = name[:12]
 	}
@@ -232,6 +239,13 @@ func handleWS(wr http.ResponseWriter, r *http.Request) {
 	}
 	conn.SetReadLimit(1024)
 
+	// Heartbeat, read side: every pong (the browser's automatic answer to our ping) extends the
+	// read deadline. If no pong arrives within pongWait, ReadMessage fails and the player is removed.
+	conn.SetReadDeadline(time.Now().Add(pongWait))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(pongWait))
+	})
+
 	send := make(chan []byte, 8)
 	reply := make(chan *Player)
 	inbox <- inMsg{kind: "join", name: name, send: send, reply: reply}
@@ -242,15 +256,37 @@ func handleWS(wr http.ResponseWriter, r *http.Request) {
 		"readRange": ReadRange, "digits": CodeDigits})
 	conn.WriteMessage(websocket.TextMessage, hello)
 
-	// writer goroutine
+	// writer goroutine: the ONLY goroutine that writes to conn from here on
+	// (gorilla allows one writer at a time), so pings and the close frame are sent from here too.
 	go func() {
-		for b := range send {
-			conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-			if err := conn.WriteMessage(websocket.TextMessage, b); err != nil {
-				break
+		ping := time.NewTicker(pingEvery)
+		expiry := time.NewTimer(time.Until(expires))
+		defer ping.Stop()
+		defer expiry.Stop()
+		defer conn.Close() // closing makes the reader loop below fail, which removes the player
+
+		for {
+			select {
+			case b, ok := <-send:
+				if !ok { // the game loop closed send: the player was removed
+					return
+				}
+				conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				if err := conn.WriteMessage(websocket.TextMessage, b); err != nil {
+					return
+				}
+			case <-ping.C: // heartbeat, write side
+				conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+					return
+				}
+			case <-expiry.C: // the JWT expired: this login is no longer valid
+				conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				conn.WriteMessage(websocket.CloseMessage,
+					websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "session expired"))
+				return
 			}
 		}
-		conn.Close()
 	}()
 
 	// reader loop (this goroutine)
