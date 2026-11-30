@@ -99,6 +99,7 @@ func runGame(numBots int, botSpeed float64) {
 	ticker := time.NewTicker(time.Second / TickRate)
 	last := time.Now()
 	tick := 0
+	var stats tickStats
 	for {
 		select {
 		case m := <-inbox:
@@ -127,59 +128,107 @@ func runGame(numBots int, botSpeed float64) {
 			dt := now.Sub(last).Seconds()
 			last = now
 			tick++
-			w.advanceRespawns(now)
-			for _, p := range w.Players {
-				if !p.DeadUntil.IsZero() {
-					continue
-				}
-				if p.Bot != nil {
-					w.thinkBot(p, dt, now)
-				}
-				w.move(p, dt)
-			}
-			var board []scoreRow
-			if tick%TickRate == 0 { // scoreboard once a second
-				for _, p := range w.Players {
-					board = append(board, scoreRow{p.Name, p.Score, p.Tagged, p.Bot != nil})
-				}
-			}
-			for _, me := range w.Players {
-				if me.Send == nil {
-					continue
-				}
-				msg := stateMsg{T: "state", Events: w.Events, Board: board}
-				msg.You = youView{
-					ID: me.ID, X: round2(me.X), Y: round2(me.Y),
-					Code: me.Code, Score: me.Score, Yaw: round2(me.Yaw), Spawns: me.Spawns,
-				}
-				if !me.DeadUntil.IsZero() {
-					msg.You.DeadMs = int64(math.Ceil(me.DeadUntil.Sub(now).Seconds() * 1000))
-					msg.You.KilledBy = me.KilledBy
-					msg.You.Code = "" // no active identity while eliminated
-				}
-				if left := me.LockedUntil.Sub(now); left > 0 {
-					msg.You.LockedMs = left.Milliseconds()
-				}
-				msg.Players = []viewPlayer{}
-				for _, o := range w.Players {
-					if o == me || !canSee(me, o) {
-						continue // interest management: you never hear about players you can't see
-					}
-					vp := viewPlayer{o.ID, o.Name, round2(o.X), round2(o.Y), round2(o.Yaw), ""}
-					if canRead(me, o) {
-						vp.Code = o.Code
-					}
-					msg.Players = append(msg.Players, vp)
-				}
-				b, _ := json.Marshal(msg)
-				select {
-				case me.Send <- b:
-				default: // client too slow: drop this frame instead of blocking the whole game
-				}
-			}
-			w.Events = nil
+			start := time.Now()
+			w.simulate(now, dt)
+			w.broadcast(now, tick%TickRate == 0) // scoreboard once a second
+			stats.record(time.Since(start), len(w.Players), now)
 		}
 	}
+}
+
+// slowTick is when a tick counts as slow. The budget is 1/TickRate (33 ms); past it, ticks are skipped.
+const slowTick = 20 * time.Millisecond
+
+// tickStats measures how long ticks take and logs it, so a load test or a live demo shows whether
+// the server keeps up. It is used only by the game goroutine, so it needs no lock.
+type tickStats struct {
+	count, slow int
+	total, max  time.Duration
+	since       time.Time // start of the current one-minute window
+}
+
+func (s *tickStats) record(took time.Duration, players int, now time.Time) {
+	if s.since.IsZero() {
+		s.since = now
+	}
+	s.count++
+	s.total += took
+	if took > s.max {
+		s.max = took
+	}
+	if took > slowTick {
+		s.slow++
+		if s.slow == 1 { // warn once per minute, not 30 times a second
+			log.Printf("WARNING: slow tick: %v with %d players (budget %v)",
+				took.Round(time.Microsecond), players, time.Second/TickRate)
+		}
+	}
+	if now.Sub(s.since) >= time.Minute {
+		log.Printf("ticks in the last minute: %d, avg %v, max %v, slow %d, players now %d",
+			s.count, (s.total / time.Duration(s.count)).Round(time.Microsecond),
+			s.max.Round(time.Microsecond), s.slow, players)
+		*s = tickStats{since: now}
+	}
+}
+
+// simulate advances the world by dt seconds: respawns, bot decisions and movement.
+func (w *World) simulate(now time.Time, dt float64) {
+	w.advanceRespawns(now)
+	for _, p := range w.Players {
+		if !p.DeadUntil.IsZero() {
+			continue
+		}
+		if p.Bot != nil {
+			w.thinkBot(p, dt, now)
+		}
+		w.move(p, dt)
+	}
+}
+
+// broadcast builds each human player's own state message (only what they may know)
+// and hands it to their writer goroutine. withBoard adds the scoreboard.
+func (w *World) broadcast(now time.Time, withBoard bool) {
+	var board []scoreRow
+	if withBoard {
+		for _, p := range w.Players {
+			board = append(board, scoreRow{p.Name, p.Score, p.Tagged, p.Bot != nil})
+		}
+	}
+	for _, me := range w.Players {
+		if me.Send == nil {
+			continue
+		}
+		msg := stateMsg{T: "state", Events: w.Events, Board: board}
+		msg.You = youView{
+			ID: me.ID, X: round2(me.X), Y: round2(me.Y),
+			Code: me.Code, Score: me.Score, Yaw: round2(me.Yaw), Spawns: me.Spawns,
+		}
+		if !me.DeadUntil.IsZero() {
+			msg.You.DeadMs = int64(math.Ceil(me.DeadUntil.Sub(now).Seconds() * 1000))
+			msg.You.KilledBy = me.KilledBy
+			msg.You.Code = "" // no active identity while eliminated
+		}
+		if left := me.LockedUntil.Sub(now); left > 0 {
+			msg.You.LockedMs = left.Milliseconds()
+		}
+		msg.Players = []viewPlayer{}
+		for _, o := range w.Players {
+			if o == me || !canSee(me, o) {
+				continue // interest management: you never hear about players you can't see
+			}
+			vp := viewPlayer{o.ID, o.Name, round2(o.X), round2(o.Y), round2(o.Yaw), ""}
+			if canRead(me, o) {
+				vp.Code = o.Code
+			}
+			msg.Players = append(msg.Players, vp)
+		}
+		b, _ := json.Marshal(msg)
+		select {
+		case me.Send <- b:
+		default: // client too slow: drop this frame instead of blocking the whole game
+		}
+	}
+	w.Events = nil
 }
 
 // allowedOrigins holds the exact origins (scheme://host[:port]) whose pages may open /ws.
