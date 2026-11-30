@@ -1,7 +1,7 @@
 # PROTOCOL.md (v1)
 
-The contract between the auth service (Teammate 1), the game server (Tin, `app/*.go`) and the
-browser client (Teammate 2, `app/public/`). Message shapes are taken from `app/main.go` and
+The contract between the auth service (wchen222), the game server (nttwo, `app/*.go`) and the
+browser client (petelilley, `app/public/`). Message shapes are taken from `app/main.go` and
 `app/public/game.js`.
 
 **Change rule:** if you change a message, route, claim or env var, change this file in the same PR,

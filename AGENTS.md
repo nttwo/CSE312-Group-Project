@@ -30,14 +30,14 @@ Edit only your own area. Changes to shared files go through a PR that both other
 
 | Area | Owner | Objective |
 | --- | --- | --- |
-| `auth/` (auth service, users table, JWT signing key) | Teammate 1 | 2 |
-| Login and register pages (`app/public/auth/` or served by `auth/`) | Teammate 1 | 2 |
-| `tools/loadtest/` (bot swarm, Objective 4 benchmark runs) | Teammate 1 | 4 (support) |
-| Security audit, `nosniff` check, secret scan | Teammate 1 | all |
-| `app/` Go server: Gin, `/ws`, JWT verify, game loop, rules, bots, Objective 4 algorithm | Tin | 3, 4 |
-| `app/public/` game client: Three.js, controls, HUD, mobile | Teammate 2 | 3 |
-| `docker-compose.yml`, `nginx/`, domain, HTTPS, README deploy steps | Teammate 2 | 1 |
-| Postgres container and schema | Teammate 1 (users); ask before adding tables | 1, 2 |
+| `auth/` (auth service, users table, JWT signing key) | wchen222 | 2 |
+| Login and register pages (`app/public/auth/` or served by `auth/`) | wchen222 | 2 |
+| `tools/loadtest/` (bot swarm, Objective 4 benchmark runs) | wchen222 | 4 (support) |
+| Security audit, `nosniff` check, secret scan | wchen222 | all |
+| `app/` Go server: Gin, `/ws`, JWT verify, game loop, rules, bots, Objective 4 algorithm | nttwo | 3, 4 |
+| `app/public/` game client: Three.js, controls, HUD, mobile | petelilley | 3 |
+| `docker-compose.yml`, `nginx/`, domain, HTTPS, README deploy steps | petelilley | 1 |
+| Postgres container and schema | wchen222 (users); ask before adding tables | 1, 2 |
 
 Shared contracts, which need a team PR to change:
 - `PROTOCOL.md`: every WebSocket message and field, the JWT claims, cookie name, ports and env vars, and how the public key reaches the app (mounted file or shared volume).
