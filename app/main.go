@@ -202,6 +202,12 @@ var upgrader = websocket.Upgrader{
 var nameOK = regexp.MustCompile(`[^A-Za-z0-9_]`)
 var pubKey *rsa.PublicKey
 
+// Heartbeat timing (PROTOCOL.md section 3). Variables, not constants, so tests can shorten them.
+var (
+	pingEvery = 20 * time.Second // how often the server pings each client
+	pongWait  = 30 * time.Second // drop the client if no pong arrives within this time
+)
+
 func handleWS(wr http.ResponseWriter, r *http.Request) {
 	if !validOrigin(r) {
 		http.Error(wr, "forbidden", http.StatusForbidden)
@@ -212,12 +218,13 @@ func handleWS(wr http.ResponseWriter, r *http.Request) {
 		http.Error(wr, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	name, err := verifyToken(cookie.Value, pubKey)
+	claims, err := verifyTokenClaims(cookie.Value, pubKey)
 	if err != nil {
 		http.Error(wr, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	name = nameOK.ReplaceAllString(name, "")
+	expires := claims.ExpiresAt.Time // the socket is closed when the login expires
+	name := nameOK.ReplaceAllString(claims.Subject, "")
 	if len(name) > 12 {
 		name = name[:12]
 	}
@@ -232,6 +239,13 @@ func handleWS(wr http.ResponseWriter, r *http.Request) {
 	}
 	conn.SetReadLimit(1024)
 
+	// Heartbeat, read side: every pong (the browser's automatic answer to our ping) extends the
+	// read deadline. If no pong arrives within pongWait, ReadMessage fails and the player is removed.
+	conn.SetReadDeadline(time.Now().Add(pongWait))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(pongWait))
+	})
+
 	send := make(chan []byte, 8)
 	reply := make(chan *Player)
 	inbox <- inMsg{kind: "join", name: name, send: send, reply: reply}
@@ -242,22 +256,48 @@ func handleWS(wr http.ResponseWriter, r *http.Request) {
 		"readRange": ReadRange, "digits": CodeDigits})
 	conn.WriteMessage(websocket.TextMessage, hello)
 
-	// writer goroutine
+	// writer goroutine: the ONLY goroutine that writes to conn from here on
+	// (gorilla allows one writer at a time), so pings and the close frame are sent from here too.
 	go func() {
-		for b := range send {
-			conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-			if err := conn.WriteMessage(websocket.TextMessage, b); err != nil {
-				break
+		ping := time.NewTicker(pingEvery)
+		expiry := time.NewTimer(time.Until(expires))
+		defer ping.Stop()
+		defer expiry.Stop()
+		defer conn.Close() // closing makes the reader loop below fail, which removes the player
+
+		for {
+			select {
+			case b, ok := <-send:
+				if !ok { // the game loop closed send: the player was removed
+					return
+				}
+				conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				if err := conn.WriteMessage(websocket.TextMessage, b); err != nil {
+					return
+				}
+			case <-ping.C: // heartbeat, write side
+				conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+					return
+				}
+			case <-expiry.C: // the JWT expired: this login is no longer valid
+				conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				conn.WriteMessage(websocket.CloseMessage,
+					websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "session expired"))
+				return
 			}
 		}
-		conn.Close()
 	}()
 
 	// reader loop (this goroutine)
+	limit := newRateLimiter(msgRate, msgBurst, time.Now())
 	for {
 		_, data, err := conn.ReadMessage()
 		if err != nil {
 			break
+		}
+		if !limit.allow(time.Now()) {
+			continue // over the per-connection message limit: drop it silently
 		}
 		var m clientMsg
 		if json.Unmarshal(data, &m) != nil {
@@ -267,12 +307,59 @@ func handleWS(wr http.ResponseWriter, r *http.Request) {
 		case "input":
 			inbox <- inMsg{kind: "input", player: p, F: m.F, B: m.B, L: m.L, R: m.R, Yaw: m.Yaw}
 		case "guess":
-			if len(m.Code) == CodeDigits {
+			// only "000"-"999": anything else is dropped, so a malformed guess can't cost a lockout
+			if len(m.Code) == CodeDigits && allDigits(m.Code) {
 				inbox <- inMsg{kind: "guess", player: p, Code: m.Code}
 			}
 		}
 	}
 	inbox <- inMsg{kind: "leave", player: p}
+}
+
+// allDigits reports whether s is non-empty and every byte is an ASCII digit 0-9.
+// (Checking bytes, not runes, means full-width digits like "１" are rejected too.)
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// Per-connection message limit. The client sends 20 inputs a second, so 40 leaves plenty of room.
+const (
+	msgRate  = 40.0 // tokens added per second
+	msgBurst = 40.0 // most tokens the bucket can hold
+)
+
+// rateLimiter is a token bucket: each message spends one token, and tokens refill at a steady
+// rate up to a maximum. Each connection has its own, used only by its reader goroutine (no locks).
+// Time is passed in, so tests can use made-up times instead of sleeping.
+type rateLimiter struct {
+	tokens, rate, burst float64
+	last                time.Time
+}
+
+func newRateLimiter(rate, burst float64, now time.Time) *rateLimiter {
+	return &rateLimiter{tokens: burst, rate: rate, burst: burst, last: now}
+}
+
+// allow refills the bucket for the time since the last call, then spends one token if there is one.
+func (l *rateLimiter) allow(now time.Time) bool {
+	l.tokens += now.Sub(l.last).Seconds() * l.rate
+	if l.tokens > l.burst {
+		l.tokens = l.burst
+	}
+	l.last = now
+	if l.tokens < 1 {
+		return false
+	}
+	l.tokens--
+	return true
 }
 
 func envInt(k string, d int) int {

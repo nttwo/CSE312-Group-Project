@@ -57,11 +57,21 @@ func fetchPublicKey(url string) (*rsa.PublicKey, error) {
 	return nil, lastErr
 }
 
-// verifyToken checks an RS256 JWT using only the cached public key.
+// verifyToken checks an RS256 JWT using only the cached public key and returns the username.
 // Rejects alg=none, HS256, forged signatures, missing exp, and expired tokens.
 func verifyToken(tokenStr string, pub *rsa.PublicKey) (string, error) {
+	claims, err := verifyTokenClaims(tokenStr, pub)
+	if err != nil {
+		return "", err
+	}
+	return claims.Subject, nil
+}
+
+// verifyTokenClaims does the same checks as verifyToken, but returns the verified claims,
+// so the caller also gets the expiry time (claims.ExpiresAt, never nil after this succeeds).
+func verifyTokenClaims(tokenStr string, pub *rsa.PublicKey) (*jwt.RegisteredClaims, error) {
 	if pub == nil {
-		return "", errors.New("missing public key")
+		return nil, errors.New("missing public key")
 	}
 	claims := &jwt.RegisteredClaims{}
 	tok, err := jwt.ParseWithClaims(
@@ -78,10 +88,13 @@ func verifyToken(tokenStr string, pub *rsa.PublicKey) (string, error) {
 		jwt.WithExpirationRequired(),
 	)
 	if err != nil || !tok.Valid {
-		return "", errors.New("invalid token")
+		return nil, errors.New("invalid token")
 	}
 	if claims.Subject == "" {
-		return "", errors.New("missing subject")
+		return nil, errors.New("missing subject")
 	}
-	return claims.Subject, nil
+	if claims.ExpiresAt == nil { // WithExpirationRequired already ensures this; checked again to be safe
+		return nil, errors.New("missing exp")
+	}
+	return claims, nil
 }
