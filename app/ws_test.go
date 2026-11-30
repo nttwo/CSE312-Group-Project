@@ -136,6 +136,62 @@ func TestWSHeartbeatDropsSilentClient(t *testing.T) {
 	}
 }
 
+// readYou reads frames until the next "state" and returns the "you" part.
+func readYou(t *testing.T, conn *websocket.Conn) (lockedMs int64, score int) {
+	t.Helper()
+	for {
+		conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var m struct {
+			T   string `json:"t"`
+			You struct {
+				LockedMs int64 `json:"lockedMs"`
+				Score    int   `json:"score"`
+			} `json:"you"`
+		}
+		if err := conn.ReadJSON(&m); err != nil {
+			t.Fatalf("reading state: %v", err)
+		}
+		if m.T == "state" {
+			return m.You.LockedMs, m.You.Score
+		}
+	}
+}
+
+// A guess that isn't all digits must be dropped: no lockout, no score change.
+// A well-formed guess is the control: it must be processed (a lockout, or a tag by chance).
+func TestWSDropsNonDigitGuess(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(handleWS))
+	defer srv.Close()
+
+	conn, _, err := dialWS(srv, signTestToken(t, "dave", time.Now().Add(time.Hour)), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	_, startScore := readYou(t, conn)
+	if err := conn.WriteJSON(map[string]string{"t": "guess", "code": "abc"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 15; i++ { // half a second of frames
+		locked, score := readYou(t, conn)
+		if locked > 0 || score != startScore {
+			t.Fatalf("non-digit guess was processed: lockedMs=%d score=%d", locked, score)
+		}
+	}
+
+	if err := conn.WriteJSON(map[string]string{"t": "guess", "code": "123"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 30; i++ {
+		locked, score := readYou(t, conn)
+		if locked > 0 || score != startScore {
+			return // the digit guess was processed: pass
+		}
+	}
+	t.Fatal("control guess \"123\" was never processed, so this test can't tell anything apart")
+}
+
 // When the JWT's exp passes, the server must close the socket with code 1008.
 func TestWSClosesWhenTokenExpires(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(handleWS))

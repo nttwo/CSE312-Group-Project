@@ -290,10 +290,14 @@ func handleWS(wr http.ResponseWriter, r *http.Request) {
 	}()
 
 	// reader loop (this goroutine)
+	limit := newRateLimiter(msgRate, msgBurst, time.Now())
 	for {
 		_, data, err := conn.ReadMessage()
 		if err != nil {
 			break
+		}
+		if !limit.allow(time.Now()) {
+			continue // over the per-connection message limit: drop it silently
 		}
 		var m clientMsg
 		if json.Unmarshal(data, &m) != nil {
@@ -303,12 +307,59 @@ func handleWS(wr http.ResponseWriter, r *http.Request) {
 		case "input":
 			inbox <- inMsg{kind: "input", player: p, F: m.F, B: m.B, L: m.L, R: m.R, Yaw: m.Yaw}
 		case "guess":
-			if len(m.Code) == CodeDigits {
+			// only "000"-"999": anything else is dropped, so a malformed guess can't cost a lockout
+			if len(m.Code) == CodeDigits && allDigits(m.Code) {
 				inbox <- inMsg{kind: "guess", player: p, Code: m.Code}
 			}
 		}
 	}
 	inbox <- inMsg{kind: "leave", player: p}
+}
+
+// allDigits reports whether s is non-empty and every byte is an ASCII digit 0-9.
+// (Checking bytes, not runes, means full-width digits like "１" are rejected too.)
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// Per-connection message limit. The client sends 20 inputs a second, so 40 leaves plenty of room.
+const (
+	msgRate  = 40.0 // tokens added per second
+	msgBurst = 40.0 // most tokens the bucket can hold
+)
+
+// rateLimiter is a token bucket: each message spends one token, and tokens refill at a steady
+// rate up to a maximum. Each connection has its own, used only by its reader goroutine (no locks).
+// Time is passed in, so tests can use made-up times instead of sleeping.
+type rateLimiter struct {
+	tokens, rate, burst float64
+	last                time.Time
+}
+
+func newRateLimiter(rate, burst float64, now time.Time) *rateLimiter {
+	return &rateLimiter{tokens: burst, rate: rate, burst: burst, last: now}
+}
+
+// allow refills the bucket for the time since the last call, then spends one token if there is one.
+func (l *rateLimiter) allow(now time.Time) bool {
+	l.tokens += now.Sub(l.last).Seconds() * l.rate
+	if l.tokens > l.burst {
+		l.tokens = l.burst
+	}
+	l.last = now
+	if l.tokens < 1 {
+		return false
+	}
+	l.tokens--
+	return true
 }
 
 func envInt(k string, d int) int {
