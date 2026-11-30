@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- Face-Off app icon. Square, edge-to-edge background so Windows/Android can crop it into any shape. -->
+  <rect width="512" height="512" fill="#14111f"/>
+  <!-- Head: everything important stays inside the centre 80% "safe zone" for maskable icons. -->
+  <circle cx="256" cy="276" r="150" fill="#ff9f43"/>
+  <!-- Forehead card with a 3-digit code, the core idea of the game. -->
+  <rect x="156" y="176" width="200" height="72" rx="14" fill="#fff6e0"/>
+  <text x="256" y="232" text-anchor="middle" font-family="Trebuchet MS, DejaVu Sans, sans-serif" font-weight="bold" font-size="56" letter-spacing="6" fill="#1d1a2b">123</text>
+  <!-- Eyes and smile. -->
+  <circle cx="206" cy="300" r="18" fill="#1d1a2b"/>
+  <circle cx="306" cy="300" r="18" fill="#1d1a2b"/>
+  <path d="M206 350 Q256 388 306 350" fill="none" stroke="#1d1a2b" stroke-width="12" stroke-linecap="round"/>
+</svg>

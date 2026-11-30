@@ -282,6 +282,20 @@ func envInt(k string, d int) int {
 	return d
 }
 
+// registerStatic serves the client files. Each file is listed by name so nothing
+// else in ./public is exposed by accident.
+func registerStatic(r *gin.Engine) {
+	r.StaticFile("/", "./public/index.html")
+	r.StaticFile("/game.js", "./public/game.js")
+	r.StaticFile("/three.min.js", "./public/three.min.js")
+	// PWA files: the manifest makes the site installable as an app (e.g. Microsoft Store).
+	r.StaticFile("/manifest.json", "./public/manifest.json")
+	// Service worker: must be served from the root so it can control the whole site.
+	r.StaticFile("/sw.js", "./public/sw.js")
+	// App icons. Static (not StaticFS) with listing off: /icons/ itself returns 404.
+	r.Static("/icons", "./public/icons")
+}
+
 func main() {
 	keyURL := os.Getenv("AUTH_PUBLIC_KEY_URL")
 	if keyURL == "" {
@@ -300,10 +314,7 @@ func main() {
 	r := gin.Default() // router with request logging and panic recovery
 	r.SetTrustedProxies(nil)
 
-	// Static client: only these three files are served.
-	r.StaticFile("/", "./public/index.html")
-	r.StaticFile("/game.js", "./public/game.js")
-	r.StaticFile("/three.min.js", "./public/three.min.js")
+	registerStatic(r)
 
 	// WebSocket endpoint: handleWS is a plain net/http handler, WrapF lets Gin call it.
 	r.GET("/ws", gin.WrapF(handleWS))

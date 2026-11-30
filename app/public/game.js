@@ -820,3 +820,8 @@
   }
   requestAnimationFrame(frame);
 })();
+
+// Register the service worker so the site can be installed as an app (see sw.js).
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(err => console.warn("service worker not registered:", err));
+}
