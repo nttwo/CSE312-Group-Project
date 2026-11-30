@@ -13,13 +13,21 @@ import (
 )
 
 func BenchmarkTick(b *testing.B) {
-	for _, crowded := range []bool{false, true} {
-		for _, humans := range []int{10, 25, 50, 100} {
-			name := fmt.Sprintf("spread/players=%d", humans)
-			if crowded {
-				name = fmt.Sprintf("crowded/players=%d", humans)
+	for _, mapName := range []string{"maze", "plaza"} {
+		for _, crowded := range []bool{false, true} {
+			for _, humans := range []int{10, 25, 50, 100} {
+				layout := "spread"
+				if crowded {
+					layout = "crowded"
+				}
+				name := fmt.Sprintf("%s/%s/players=%d", mapName, layout, humans)
+				b.Run(name, func(b *testing.B) {
+					old := MapRows
+					MapRows = maps[mapName] // play on this map; put the old one back afterwards
+					b.Cleanup(func() { MapRows = old })
+					benchTick(b, humans, crowded)
+				})
 			}
-			b.Run(name, func(b *testing.B) { benchTick(b, humans, crowded) })
 		}
 	}
 }

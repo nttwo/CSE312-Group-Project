@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"sort"
+	"strings"
 	"time"
 )
 
@@ -19,13 +21,25 @@ const (
 	ReadRange    = 6.0  // how close you must be to read a code
 	ReadAimHalf  = 25.0 // the target must be near the middle of your view
 	ReadFaceHalf = 60.0 // YOU must be in front of the target (the code is on their forehead)
-	Lockout      = 1500 * time.Millisecond
-	RespawnDelay = 2 * time.Second // show the eliminated player a countdown before respawning
-	CodeDigits   = 3
+	Lockout      = 1500 * time.Millisecond // first wrong guess; it doubles for each wrong guess in a row
+	LockoutMax   = 6 * time.Second         // the doubling stops here
+	StreakReset  = 20 * time.Second        // this long without a wrong guess and the next lockout is short again
+	DossierTTL   = 60 * time.Second        // a code you read stays usable this long (if it is still theirs)
+	RespawnDelay = 2 * time.Second         // show the eliminated player a countdown before respawning
+	CodeDigits   = 4
 )
 
-// The maze. '#' is a wall tile, '.' is floor. Server and client both use it.
-var MapRows = []string{
+// knownCode is one entry in a player's dossier: a code they read, and when they last read it.
+type knownCode struct {
+	Code   string
+	SeenAt time.Time
+}
+
+// Maps: '#' is a wall tile, '.' is floor. The server picks one at startup (MAP setting, see
+// selectMap) and sends it to every client in the welcome message, so both use the same map.
+
+// mazeMap is the original prototype maze. The rule tests in game_test.go use its coordinates.
+var mazeMap = []string{
 	"######################",
 	"#.......#............#",
 	"#.##.##.#.####.####..#",
@@ -43,6 +57,61 @@ var MapRows = []string{
 	"######################",
 }
 
+// plazaMap is a tactical arena, mirrored left-right and top-bottom so no area is better than its
+// mirror image. North and south halls give long sightlines; the corner rooms are close quarters
+// with pillars to hide your face behind; 1-tile doorways are chokepoints; the central plaza is
+// the contested area, with pillars as cover; gaps beside the plaza are flanking routes.
+var plazaMap = []string{
+	"###################################",
+	"#.......#.................#.......#",
+	"#.......#.................#.......#",
+	"#..##...#...##.......##...#...##..#",
+	"#..##.......#.........#.......##..#",
+	"#.......#...#.........#...#.......#",
+	"###.#####...##.#####.##...#####.###",
+	"#.......#.................#.......#",
+	"#.......#.....#.....#.....#.......#",
+	"#...#.........#.....#.........#...#",
+	"#...#............#............#...#",
+	"#...#.........#.....#.........#...#",
+	"#.......#.....#.....#.....#.......#",
+	"#.......#.................#.......#",
+	"###.#####...##.#####.##...#####.###",
+	"#.......#...#.........#...#.......#",
+	"#..##.......#.........#.......##..#",
+	"#..##...#...##.......##...#...##..#",
+	"#.......#.................#.......#",
+	"#.......#.................#.......#",
+	"###################################",
+}
+
+// maps lists every map the MAP setting can choose.
+var maps = map[string][]string{"maze": mazeMap, "plaza": plazaMap}
+
+const defaultMap = "plaza"
+
+// MapRows is the map in play. It stays mazeMap until main() calls selectMap,
+// which is why the tests (which never run main) play on the maze.
+var MapRows = mazeMap
+
+// selectMap returns the map called name ("" means defaultMap), or an error listing the choices.
+func selectMap(name string) (string, []string, error) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		name = defaultMap
+	}
+	m, ok := maps[name]
+	if !ok {
+		names := make([]string, 0, len(maps))
+		for n := range maps {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		return "", nil, fmt.Errorf("MAP=%q is not a map; choose one of: %s", name, strings.Join(names, ", "))
+	}
+	return name, m, nil
+}
+
 type Player struct {
 	ID        int
 	Name      string
@@ -58,6 +127,13 @@ type Player struct {
 	// latest input from the client
 	Fwd, Back, Left, Right bool
 	LockedUntil            time.Time
+
+	// The dossier: codes this player has read, by target ID. Server-only: never sent to any client,
+	// so players still have to remember the digits themselves.
+	Known map[int]knownCode
+
+	WrongStreak int       // wrong guesses in a row (sets the next lockout length)
+	LastWrong   time.Time // when the last wrong guess happened
 
 	Bot  *BotBrain   // nil for humans
 	Send chan []byte // nil for bots
@@ -262,18 +338,73 @@ func (w *World) Guess(p *Player, code string, now time.Time) {
 		return // dead or still locked out: ignore it
 	}
 	for _, t := range w.Players {
-		if t != p && t.Code == code && canRead(p, t) {
+		if t != p && t.DeadUntil.IsZero() && t.Code == code && knows(p, t, now) {
 			p.Score++
 			t.Tagged++
 			w.Events = append(w.Events, fmt.Sprintf("%s read %s and tagged %s", p.Name, code, t.Name))
 			t.DeadUntil = now.Add(RespawnDelay)
 			t.KilledBy = p.Name
 			t.Fwd, t.Back, t.Left, t.Right = false, false, false, false
+			p.WrongStreak = 0 // a hit forgives earlier mistakes
 			return
 		}
 	}
-	p.LockedUntil = now.Add(Lockout)
+
+	// Wrong guess: the lockout doubles for each wrong guess in a row (1.5 s, 3 s, 6 s, 6 s, ...),
+	// because players can now execute from anywhere and guessing must not be cheap.
+	if now.Sub(p.LastWrong) > StreakReset {
+		p.WrongStreak = 0
+	}
+	p.WrongStreak++
+	p.LastWrong = now
+	p.LockedUntil = now.Add(lockoutFor(p.WrongStreak))
 	if p.Bot == nil {
 		w.Events = append(w.Events, p.Name+" guessed wrong")
+	}
+}
+
+// lockoutFor returns the lockout after the streak-th wrong guess in a row.
+func lockoutFor(streak int) time.Duration {
+	d := Lockout
+	for i := 1; i < streak && d < LockoutMax; i++ {
+		d *= 2
+	}
+	if d > LockoutMax {
+		d = LockoutMax
+	}
+	return d
+}
+
+// knows reports whether p may use t's current code: p can read t right now, or p read this same
+// code within DossierTTL. Distance doesn't matter for the second case: that is "execute from anywhere".
+func knows(p, t *Player, now time.Time) bool {
+	if canRead(p, t) {
+		return true
+	}
+	k, ok := p.Known[t.ID]
+	return ok && k.Code == t.Code && now.Sub(k.SeenAt) <= DossierTTL
+}
+
+// forgetPlayer removes a player who left from everyone's dossier. IDs are never reused,
+// so without this, dossiers would keep growing on a long-running server.
+func (w *World) forgetPlayer(id int) {
+	for _, p := range w.Players {
+		delete(p.Known, id)
+	}
+}
+
+// learnCodes adds every code each player can read right now to their dossier.
+// It runs every tick, from the game loop goroutine only (no locks needed).
+func (w *World) learnCodes(now time.Time) {
+	for _, p := range w.Players {
+		for _, t := range w.Players {
+			if t == p || !canRead(p, t) {
+				continue
+			}
+			if p.Known == nil {
+				p.Known = map[int]knownCode{}
+			}
+			p.Known[t.ID] = knownCode{Code: t.Code, SeenAt: now}
+		}
 	}
 }

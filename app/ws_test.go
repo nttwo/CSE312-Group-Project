@@ -157,7 +157,8 @@ func readYou(t *testing.T, conn *websocket.Conn) (lockedMs int64, score int) {
 	}
 }
 
-// A guess that isn't all digits must be dropped: no lockout, no score change.
+// Malformed guesses must be dropped: no lockout, no score change. The guesses are built from
+// CodeDigits, so this keeps testing the right thing if the code length changes.
 // A well-formed guess is the control: it must be processed (a lockout, or a tag by chance).
 func TestWSDropsNonDigitGuess(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(handleWS))
@@ -170,26 +171,34 @@ func TestWSDropsNonDigitGuess(t *testing.T) {
 	defer conn.Close()
 
 	_, startScore := readYou(t, conn)
-	if err := conn.WriteJSON(map[string]string{"t": "guess", "code": "abc"}); err != nil {
-		t.Fatal(err)
+	malformed := map[string]string{
+		"right length, not digits": strings.Repeat("a", CodeDigits),   // e.g. "aaaa"
+		"digits, too short":        strings.Repeat("1", CodeDigits-1), // e.g. "111"
+		"digits, too long":         strings.Repeat("1", CodeDigits+1), // e.g. "11111"
 	}
-	for i := 0; i < 15; i++ { // half a second of frames
-		locked, score := readYou(t, conn)
-		if locked > 0 || score != startScore {
-			t.Fatalf("non-digit guess was processed: lockedMs=%d score=%d", locked, score)
+	for what, code := range malformed {
+		if err := conn.WriteJSON(map[string]string{"t": "guess", "code": code}); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 15; i++ { // half a second of frames
+			locked, score := readYou(t, conn)
+			if locked > 0 || score != startScore {
+				t.Fatalf("%s guess %q was processed: lockedMs=%d score=%d", what, code, locked, score)
+			}
 		}
 	}
 
-	if err := conn.WriteJSON(map[string]string{"t": "guess", "code": "123"}); err != nil {
+	control := strings.Repeat("1", CodeDigits) // e.g. "1111"
+	if err := conn.WriteJSON(map[string]string{"t": "guess", "code": control}); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 30; i++ {
 		locked, score := readYou(t, conn)
 		if locked > 0 || score != startScore {
-			return // the digit guess was processed: pass
+			return // the well-formed guess was processed: pass
 		}
 	}
-	t.Fatal("control guess \"123\" was never processed, so this test can't tell anything apart")
+	t.Fatalf("control guess %q was never processed, so this test can't tell anything apart", control)
 }
 
 // When the JWT's exp passes, the server must close the socket with code 1008.
