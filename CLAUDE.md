@@ -3,7 +3,7 @@
 #  FaceOff (CSE312 group project)
 Spec: https://cse312.com/hw/project.html (source of truth)
 Stack: <Go + Gin>, Postgres, nginx, Docker Compose
-Production: https://cse312.peterlilley.dev (deployed by teammate Peter Lilley). Local: http://localhost:8080.
+Production: https://cse312.peterlilley.dev (deployed by teammate petelilley). Local: http://localhost:8080.
 Never hard-code the domain in code; read it from config.
 
 .env / .env.example, for anything that needs it, e.g. PUBLIC_ORIGIN=https://cse312.peterlilley.dev.

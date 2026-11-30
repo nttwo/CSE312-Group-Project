@@ -11,6 +11,7 @@ package main
 import (
 	"crypto/rsa"
 	"encoding/json"
+	"fmt"
 	"log"
 	"math"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -180,12 +182,59 @@ func runGame(numBots int, botSpeed float64) {
 	}
 }
 
-func validOrigin(r *http.Request) bool {
-	u, err := url.Parse(r.Header.Get("Origin"))
-	if err != nil || u.Host == "" || u.Host != r.Host {
-		return false
+// allowedOrigins holds the exact origins (scheme://host[:port]) whose pages may open /ws.
+// It is read once from PUBLIC_ORIGIN at startup, because the site's origin changes between
+// localhost and the deployed domain. Empty means PUBLIC_ORIGIN is not set (see validOrigin).
+var allowedOrigins map[string]bool
+
+// normalizeOrigin turns " HTTPS://Example.com:443/ " into "https://example.com:443".
+// It returns ok=false for anything that is not exactly http(s)://host[:port]:
+// an empty value, "null", a path, a query, or a username.
+func normalizeOrigin(s string) (string, bool) {
+	s = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), "/"))
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", false
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
+	return u.Scheme + "://" + u.Host, true
+}
+
+// parseAllowedOrigins reads a comma-separated list like
+// "http://localhost:8080,https://cse312.peterlilley.dev". A bad entry is an error, so a typo
+// in .env stops the server at startup instead of silently blocking every player.
+func parseAllowedOrigins(list string) (map[string]bool, error) {
+	set := map[string]bool{}
+	for _, part := range strings.Split(list, ",") {
+		if strings.TrimSpace(part) == "" {
+			continue // allow a trailing comma
+		}
+		o, ok := normalizeOrigin(part)
+		if !ok {
+			return nil, fmt.Errorf("PUBLIC_ORIGIN: %q is not an origin like https://example.com", strings.TrimSpace(part))
+		}
+		set[o] = true
+	}
+	if len(set) == 0 {
+		return nil, fmt.Errorf("PUBLIC_ORIGIN is set but lists no origins")
+	}
+	return set, nil
+}
+
+// validOrigin decides whether the page that opened this WebSocket is our own site.
+// Browsers always send Origin on a WebSocket handshake, and page scripts cannot change it.
+func validOrigin(r *http.Request) bool {
+	origin, ok := normalizeOrigin(r.Header.Get("Origin"))
+	if !ok {
+		return false // missing, "null", or not http(s)://host
+	}
+	if len(allowedOrigins) > 0 {
+		return allowedOrigins[origin] // exact match: scheme, host and port
+	}
+	// Fallback when PUBLIC_ORIGIN is not set: the page must come from the host this request
+	// was sent to (nginx forwards the browser's Host with its port).
+	u, _ := url.Parse(origin)
+	if u.Host != strings.ToLower(r.Host) {
 		return false
 	}
 	if r.Header.Get("X-Forwarded-Proto") == "https" && u.Scheme != "https" {
@@ -384,11 +433,22 @@ func registerStatic(r *gin.Engine) {
 }
 
 func main() {
+	var err error
+	// Allowed origins for /ws (checked first, so a typo in .env fails fast).
+	if v := strings.TrimSpace(os.Getenv("PUBLIC_ORIGIN")); v != "" {
+		allowedOrigins, err = parseAllowedOrigins(v)
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("WebSocket origins allowed: %s", v)
+	} else {
+		log.Printf("WARNING: PUBLIC_ORIGIN is not set; /ws falls back to requiring Origin's host to equal the Host header")
+	}
+
 	keyURL := os.Getenv("AUTH_PUBLIC_KEY_URL")
 	if keyURL == "" {
 		keyURL = "http://auth:8080/public-key"
 	}
-	var err error
 	pubKey, err = fetchPublicKey(keyURL)
 	if err != nil {
 		log.Fatalf("could not fetch auth public key: %v", err)

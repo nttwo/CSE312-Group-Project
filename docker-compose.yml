@@ -29,6 +29,7 @@ services:
       BOTS: "4"                # how many bots join (0 to 8)
       BOT_TYPING_TENTHS: "25"  # bot typing speed in tenths of a digit per second (25 = 2.5 digits/s)
       AUTH_PUBLIC_KEY_URL: http://auth:8080/public-key
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN}  # origins allowed to open /ws, from .env (unset: falls back to the Host check)
     depends_on:
       - db
       - auth
