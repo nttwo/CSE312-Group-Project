@@ -494,6 +494,14 @@ func main() {
 		log.Printf("WARNING: PUBLIC_ORIGIN is not set; /ws falls back to requiring Origin's host to equal the Host header")
 	}
 
+	// Which map to play (MAP setting; default plaza). Chosen once: the client builds it once per page load.
+	mapName, mapRows, err := selectMap(os.Getenv("MAP"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	MapRows = mapRows
+	log.Printf("map: %s (%d x %d tiles)", mapName, len(MapRows[0]), len(MapRows))
+
 	keyURL := os.Getenv("AUTH_PUBLIC_KEY_URL")
 	if keyURL == "" {
 		keyURL = "http://auth:8080/public-key"

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"sort"
+	"strings"
 	"time"
 )
 
@@ -24,8 +26,11 @@ const (
 	CodeDigits   = 3
 )
 
-// The maze. '#' is a wall tile, '.' is floor. Server and client both use it.
-var MapRows = []string{
+// Maps: '#' is a wall tile, '.' is floor. The server picks one at startup (MAP setting, see
+// selectMap) and sends it to every client in the welcome message, so both use the same map.
+
+// mazeMap is the original prototype maze. The rule tests in game_test.go use its coordinates.
+var mazeMap = []string{
 	"######################",
 	"#.......#............#",
 	"#.##.##.#.####.####..#",
@@ -41,6 +46,61 @@ var MapRows = []string{
 	"#.####.####.#.######.#",
 	"#....................#",
 	"######################",
+}
+
+// plazaMap is a tactical arena, mirrored left-right and top-bottom so no area is better than its
+// mirror image. North and south halls give long sightlines; the corner rooms are close quarters
+// with pillars to hide your face behind; 1-tile doorways are chokepoints; the central plaza is
+// the contested area, with pillars as cover; gaps beside the plaza are flanking routes.
+var plazaMap = []string{
+	"###################################",
+	"#.......#.................#.......#",
+	"#.......#.................#.......#",
+	"#..##...#...##.......##...#...##..#",
+	"#..##.......#.........#.......##..#",
+	"#.......#...#.........#...#.......#",
+	"###.#####...##.#####.##...#####.###",
+	"#.......#.................#.......#",
+	"#.......#.....#.....#.....#.......#",
+	"#...#.........#.....#.........#...#",
+	"#...#............#............#...#",
+	"#...#.........#.....#.........#...#",
+	"#.......#.....#.....#.....#.......#",
+	"#.......#.................#.......#",
+	"###.#####...##.#####.##...#####.###",
+	"#.......#...#.........#...#.......#",
+	"#..##.......#.........#.......##..#",
+	"#..##...#...##.......##...#...##..#",
+	"#.......#.................#.......#",
+	"#.......#.................#.......#",
+	"###################################",
+}
+
+// maps lists every map the MAP setting can choose.
+var maps = map[string][]string{"maze": mazeMap, "plaza": plazaMap}
+
+const defaultMap = "plaza"
+
+// MapRows is the map in play. It stays mazeMap until main() calls selectMap,
+// which is why the tests (which never run main) play on the maze.
+var MapRows = mazeMap
+
+// selectMap returns the map called name ("" means defaultMap), or an error listing the choices.
+func selectMap(name string) (string, []string, error) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		name = defaultMap
+	}
+	m, ok := maps[name]
+	if !ok {
+		names := make([]string, 0, len(maps))
+		for n := range maps {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		return "", nil, fmt.Errorf("MAP=%q is not a map; choose one of: %s", name, strings.Join(names, ", "))
+	}
+	return name, m, nil
 }
 
 type Player struct {
