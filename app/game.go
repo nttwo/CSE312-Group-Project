@@ -23,7 +23,7 @@ const (
 	ReadFaceHalf = 60.0 // YOU must be in front of the target (the code is on their forehead)
 	Lockout      = 1500 * time.Millisecond
 	RespawnDelay = 2 * time.Second // show the eliminated player a countdown before respawning
-	CodeDigits   = 3
+	CodeDigits   = 4
 )
 
 // Maps: '#' is a wall tile, '.' is floor. The server picks one at startup (MAP setting, see

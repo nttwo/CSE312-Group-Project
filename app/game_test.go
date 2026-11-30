@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -87,9 +88,9 @@ func TestDeadPlayersCannotMoveGuessOrBeTaggedAgain(t *testing.T) {
 func TestWrongGuessLocksOut(t *testing.T) {
 	w, a, b := duel()
 	now := time.Now()
-	wrong := "999"
+	wrong := strings.Repeat("9", CodeDigits) // e.g. "9999": a well-formed code that isn't bob's
 	if b.Code == wrong {
-		wrong = "998"
+		wrong = strings.Repeat("8", CodeDigits)
 	}
 	w.Guess(a, wrong, now)
 	w.Guess(a, b.Code, now.Add(500*time.Millisecond)) // right code, but during lockout
@@ -108,5 +109,21 @@ func TestCodeOfSomeoneYouCantSeeDoesNothing(t *testing.T) {
 	w.Guess(a, b.Code, time.Now())
 	if a.Score != 0 {
 		t.Fatal("knowing a code is not enough; you must be able to read it now")
+	}
+}
+
+// Every code is exactly CodeDigits ASCII digits (leading zeros kept) and no two players share one.
+func TestNewCodesAreWellFormedAndUnique(t *testing.T) {
+	w := NewWorld()
+	seen := map[string]bool{}
+	for i := 0; i < 500; i++ {
+		p := w.AddPlayer("p", nil, nil)
+		if len(p.Code) != CodeDigits || !allDigits(p.Code) {
+			t.Fatalf("code %q is not %d digits", p.Code, CodeDigits)
+		}
+		if seen[p.Code] {
+			t.Fatalf("code %q was given to two players", p.Code)
+		}
+		seen[p.Code] = true
 	}
 }
