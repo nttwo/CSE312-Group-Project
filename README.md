@@ -35,3 +35,15 @@ Run the game rule tests (needs Go 1.22+): `cd app` then `go test ./...`
 - Type digits to guess. Backspace deletes.
 - Press ` (backtick) to see the exact JSON the server sends you every tick.
 - Phone: drag the left half to walk, drag the right half to turn, tap the number pad.
+
+## Objective 4
+
+1. **Chosen category: Graphics and Interaction**  
+   *Go beyond drawing shapes on a canvas. Examples: Using OpenGL or phaser.io to make a visually appealing app, spatial audio that lets users hear where other users are.*
+
+   Built in `app/public/game.js` using custom GLSL shaders (`THREE.ShaderMaterial` + an off-screen `WebGLRenderTarget` post-processing pass) and Web Audio API 3D `HRTF` spatial audio (`PannerNode`), driven directly by live WebSocket `state` updates:
+   - **Read-range cone & procedural surfaces**: Per-pixel brick/tile shaders cast a dynamic spotlight cone and pulsing boundary ring on the floor at the server's `readRange` (`6.0` tiles).
+   - **Readable rim glow & GPU particles**: Opponents with readable codes get a Fresnel rim-glow shader, and tags spawn a 3D GPU particle burst at their coordinates.
+   - **Post-processing**: Adds subtle bloom, a chromatic-aberration glitch effect during wrong-guess lockouts (`lockedMs`), crimson desaturation while eliminated (`deadMs`), and a tag flash.
+   - **3D spatial audio**: Tracks your camera position and `yaw` to pan visible opponents' footsteps, code lock-on chimes, and tag explosions in 3D space (toggle with `M` or **Sound: On/Off**).
+2. **Desktop App**: [for desktop app]
