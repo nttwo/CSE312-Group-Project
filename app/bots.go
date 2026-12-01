@@ -131,10 +131,10 @@ func (w *World) thinkBot(b *Player, dt float64, now time.Time) {
 		return
 	}
 	br.Progress += br.TypeSpeed * dt
-	if br.Progress >= CodeDigits {
+	if br.Progress >= float64(len(target.Code)) {
 		code := target.Code
 		if rand.Float64() < 0.1 { // bots fumble sometimes
-			code = w.newCode()
+			code = w.newCodeOfLength(len(target.Code))
 		}
 		w.Guess(b, code, now)
 		br.TargetID, br.Progress = 0, 0

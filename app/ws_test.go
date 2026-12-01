@@ -172,9 +172,9 @@ func TestWSDropsNonDigitGuess(t *testing.T) {
 
 	_, startScore := readYou(t, conn)
 	malformed := map[string]string{
-		"right length, not digits": strings.Repeat("a", CodeDigits),   // e.g. "aaaa"
-		"digits, too short":        strings.Repeat("1", CodeDigits-1), // e.g. "111"
-		"digits, too long":         strings.Repeat("1", CodeDigits+1), // e.g. "11111"
+		"right length, not digits": strings.Repeat("a", CodeDigits),      // e.g. "aaaa"
+		"empty guess":              "",                                    // below MinCodeDigits
+		"digits, too long":         strings.Repeat("1", MaxCodeDigits+1),  // e.g. "111111"
 	}
 	for what, code := range malformed {
 		if err := conn.WriteJSON(map[string]string{"t": "guess", "code": code}); err != nil {
@@ -224,5 +224,81 @@ func TestWSClosesWhenTokenExpires(t *testing.T) {
 			t.Fatalf("expected close code 1008 (session expired), got: %v", err)
 		}
 		return
+	}
+}
+
+func TestWSSingleSessionPerUsername(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(handleWS))
+	defer srv.Close()
+
+	tok := signTestToken(t, "eve", time.Now().Add(time.Hour))
+	conn1, _, err := dialWS(srv, tok, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn1.Close()
+	readYou(t, conn1) // ensure conn1 has joined
+
+	// Joining again as the same user (different casing too) must kick conn1 and keep only 1 copy.
+	tok2 := signTestToken(t, "Eve", time.Now().Add(time.Hour))
+	conn2, _, err := dialWS(srv, tok2, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn2.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		conn1.SetReadDeadline(deadline)
+		if _, _, err := conn1.ReadMessage(); err != nil {
+			if !websocket.IsCloseError(err, websocket.ClosePolicyViolation) {
+				t.Fatalf("expected conn1 to close with code 1008, got: %v", err)
+			}
+			break
+		}
+	}
+
+	// Verify the scoreboard on conn2 lists Eve exactly once.
+	for i := 0; i < 40; i++ {
+		conn2.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var m struct {
+			T     string `json:"t"`
+			Board []struct {
+				Name string `json:"name"`
+			} `json:"board"`
+		}
+		if err := conn2.ReadJSON(&m); err != nil {
+			t.Fatal(err)
+		}
+		if m.T == "state" && len(m.Board) > 0 {
+			count := 0
+			for _, row := range m.Board {
+				if strings.EqualFold(row.Name, "eve") {
+					count++
+				}
+			}
+			if count != 1 {
+				t.Fatalf("expected exactly 1 entry for eve on board, got %d (%v)", count, m.Board)
+			}
+			return
+		}
+	}
+	t.Fatal("never received scoreboard frame on conn2")
+}
+
+func TestJoinDoesNotDeleteBotWithSameName(t *testing.T) {
+	w := NewWorld()
+	bot := w.AddPlayer("Waffle", nil, &BotBrain{TypeSpeed: 2.5})
+	humanSend := make(chan []byte, 1)
+	human := w.AddPlayer("Alice", humanSend, nil)
+
+	kickExistingHumans(w, "waffle")
+	if _, ok := w.Players[bot.ID]; !ok {
+		t.Fatal("expected bot Waffle to remain in world when human with same name joins")
+	}
+
+	kickExistingHumans(w, "alice")
+	if _, ok := w.Players[human.ID]; ok {
+		t.Fatal("expected duplicate human session Alice to be evicted")
 	}
 }

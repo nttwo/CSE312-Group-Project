@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Face-Off",
   "short_name": "Face-Off",
-  "description": "Multiplayer browser game: read the 3-digit code on another player's forehead and type it before they type yours.",
+  "description": "Multiplayer browser game: read the multi-digit code on another player's forehead and type it before they type yours.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
