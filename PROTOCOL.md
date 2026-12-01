@@ -56,8 +56,14 @@ URL: `ws://<host>/ws` locally, `wss://<host>/ws` when deployed.
 - Every message, in both directions, is one **text** frame holding one JSON object with a type field `t`.
 - The server reads at most **1024 bytes** per message (`SetReadLimit(1024)`). A bigger message closes the connection.
 - Invalid JSON and unknown `t` values are ignored. There are no error messages to the client.
-- Heartbeat: **PLANNED**, nothing exists yet. Proposal: the server pings every 20 s and closes the connection after 30 s with no pong.
-- One connection per username: **TODO**. Suggestion: a new connection kicks the old one.
+- Heartbeat: the server pings every **20 s** and drops the connection if no pong arrives within **30 s**. Browsers answer pings automatically.
+- **One connection per username.** If a user connects while a connection of theirs is already in the game, the **older** connection is removed from the game and closed with close code **4001** (reason `"replaced by a newer connection"`); the newer one joins as a fresh player. Bots are never replaced, even if a user has a bot's name.
+- Close codes the server sends:
+
+  | Code | Meaning | Client should |
+  | --- | --- | --- |
+  | `1008` | The login (JWT) expired | Ask the user to log in again |
+  | `4001` | Replaced by a newer connection of the same user (another tab or device) | Say "You joined from another tab or device"; don't reconnect automatically, or the two tabs would keep replacing each other |
 
 ## 4. Client to server
 

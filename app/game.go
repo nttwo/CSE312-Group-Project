@@ -13,20 +13,24 @@ import (
 )
 
 const (
-	TickRate     = 30   // simulation steps per second
-	MoveSpeed    = 3.0  // tiles per second
-	Radius       = 0.3  // player radius in tiles
-	SeeRange     = 25.0 // how far the server sends you other players
-	SeeHalfAngle = 80.0 // degrees either side of where you look (wider than the camera, to avoid pop-in)
-	ReadRange    = 6.0  // how close you must be to read a code
-	ReadAimHalf  = 25.0 // the target must be near the middle of your view
-	ReadFaceHalf = 60.0 // YOU must be in front of the target (the code is on their forehead)
+	TickRate     = 30                      // simulation steps per second
+	MoveSpeed    = 3.0                     // tiles per second
+	Radius       = 0.3                     // player radius in tiles
+	SeeRange     = 25.0                    // how far the server sends you other players
+	SeeHalfAngle = 80.0                    // degrees either side of where you look (wider than the camera, to avoid pop-in)
+	ReadRange    = 6.0                     // how close you must be to read a code
+	ReadAimHalf  = 25.0                    // the target must be near the middle of your view
+	ReadFaceHalf = 60.0                    // YOU must be in front of the target (the code is on their forehead)
 	Lockout      = 1500 * time.Millisecond // first wrong guess; it doubles for each wrong guess in a row
 	LockoutMax   = 6 * time.Second         // the doubling stops here
 	StreakReset  = 20 * time.Second        // this long without a wrong guess and the next lockout is short again
 	DossierTTL   = 60 * time.Second        // a code you read stays usable this long (if it is still theirs)
 	RespawnDelay = 2 * time.Second         // show the eliminated player a countdown before respawning
 	CodeDigits   = 4
+
+	// KickedCloseCode is the WebSocket close code sent to a connection that was replaced by a newer
+	// connection of the same user. 4000-4999 are free for apps to define (1008 = session expired).
+	KickedCloseCode = 4001
 )
 
 // knownCode is one entry in a player's dossier: a code they read, and when they last read it.
@@ -137,6 +141,12 @@ type Player struct {
 
 	Bot  *BotBrain   // nil for humans
 	Send chan []byte // nil for bots
+
+	// KickReason is set by the game loop just BEFORE it closes Send, when a newer connection of the
+	// same user replaces this one. The writer goroutine reads it only AFTER it sees Send closed.
+	// Go guarantees writes made before close(ch) are visible to a goroutine that has seen ch
+	// closed, so no lock is needed.
+	KickReason string
 }
 
 type World struct {
@@ -383,6 +393,32 @@ func knows(p, t *Player, now time.Time) bool {
 	}
 	k, ok := p.Known[t.ID]
 	return ok && k.Code == t.Code && now.Sub(k.SeenAt) <= DossierTTL
+}
+
+// join adds a human player. One connection per username: if a human with the same name is
+// already playing, that older connection is removed first and told why (KickReason).
+// Bots are never replaced, even if a user registered a bot's name.
+func (w *World) join(name string, send chan []byte) *Player {
+	for _, old := range w.Players {
+		if old.Send != nil && old.Name == name {
+			old.KickReason = "replaced by a newer connection"
+			w.remove(old)
+		}
+	}
+	return w.AddPlayer(name, send, nil)
+}
+
+// remove takes a human player out of the game: out of the world and everyone's dossier, and
+// closes their Send channel so their writer goroutine ends the connection. Calling it again for
+// a player who is already gone does nothing, so a late "leave" can't close Send twice (a panic).
+func (w *World) remove(p *Player) {
+	if w.Players[p.ID] != p { // not in the world (a missing ID gives nil)
+		return
+	}
+	delete(w.Players, p.ID)
+	w.forgetPlayer(p.ID)
+	close(p.Send)
+	w.Events = append(w.Events, p.Name+" left")
 }
 
 // forgetPlayer removes a player who left from everyone's dossier. IDs are never reused,

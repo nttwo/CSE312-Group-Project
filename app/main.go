@@ -105,14 +105,9 @@ func runGame(numBots int, botSpeed float64) {
 		case m := <-inbox:
 			switch m.kind {
 			case "join":
-				m.reply <- w.AddPlayer(m.name, m.send, nil)
+				m.reply <- w.join(m.name, m.send) // replaces an older connection of the same user
 			case "leave":
-				if _, ok := w.Players[m.player.ID]; ok {
-					delete(w.Players, m.player.ID)
-					w.forgetPlayer(m.player.ID)
-					close(m.player.Send)
-					w.Events = append(w.Events, m.player.Name+" left")
-				}
+				w.remove(m.player) // does nothing if this player was already replaced
 			case "input":
 				p := m.player
 				p.Fwd, p.Back, p.Left, p.Right = m.F, m.B, m.L, m.R
@@ -369,6 +364,11 @@ func handleWS(wr http.ResponseWriter, r *http.Request) {
 			select {
 			case b, ok := <-send:
 				if !ok { // the game loop closed send: the player was removed
+					if p.KickReason != "" { // replaced by a newer connection: tell this tab why
+						conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+						conn.WriteMessage(websocket.CloseMessage,
+							websocket.FormatCloseMessage(KickedCloseCode, p.KickReason))
+					}
 					return
 				}
 				conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
