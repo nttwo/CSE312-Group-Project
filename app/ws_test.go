@@ -173,8 +173,8 @@ func TestWSDropsNonDigitGuess(t *testing.T) {
 	_, startScore := readYou(t, conn)
 	malformed := map[string]string{
 		"right length, not digits": strings.Repeat("a", CodeDigits),      // e.g. "aaaa"
-		"empty guess":              "",                                    // below MinCodeDigits
-		"digits, too long":         strings.Repeat("1", MaxCodeDigits+1),  // e.g. "111111"
+		"empty guess":              "",                                   // below MinCodeDigits
+		"digits, too long":         strings.Repeat("1", MaxCodeDigits+1), // e.g. "111111"
 	}
 	for what, code := range malformed {
 		if err := conn.WriteJSON(map[string]string{"t": "guess", "code": code}); err != nil {
@@ -251,8 +251,8 @@ func TestWSSingleSessionPerUsername(t *testing.T) {
 	for {
 		conn1.SetReadDeadline(deadline)
 		if _, _, err := conn1.ReadMessage(); err != nil {
-			if !websocket.IsCloseError(err, websocket.ClosePolicyViolation) {
-				t.Fatalf("expected conn1 to close with code 1008, got: %v", err)
+			if !websocket.IsCloseError(err, KickedCloseCode) {
+				t.Fatalf("expected conn1 to close with code %d, got: %v", KickedCloseCode, err)
 			}
 			break
 		}
@@ -292,12 +292,12 @@ func TestJoinDoesNotDeleteBotWithSameName(t *testing.T) {
 	humanSend := make(chan []byte, 1)
 	human := w.AddPlayer("Alice", humanSend, nil)
 
-	kickExistingHumans(w, "waffle")
+	w.join("waffle", make(chan []byte, 1))
 	if _, ok := w.Players[bot.ID]; !ok {
 		t.Fatal("expected bot Waffle to remain in world when human with same name joins")
 	}
 
-	kickExistingHumans(w, "alice")
+	w.join("alice", make(chan []byte, 1))
 	if _, ok := w.Players[human.ID]; ok {
 		t.Fatal("expected duplicate human session Alice to be evicted")
 	}

@@ -124,16 +124,10 @@ func runGame(numBots int, botSpeed float64) {
 		case m := <-inbox:
 			switch m.kind {
 			case "join":
-				// Enforce one active session per human username (case-insensitive) without evicting AI bots.
-				kickExistingHumans(w, m.name)
-				m.reply <- joinReply{player: w.AddPlayer(m.name, m.send, nil), lava: w.Lava}
+				// one connection per username: replaces an older connection of the same user (humans only)
+				m.reply <- joinReply{player: w.join(m.name, m.send), lava: w.Lava}
 			case "leave":
-				if _, ok := w.Players[m.player.ID]; ok {
-					delete(w.Players, m.player.ID)
-					w.forgetPlayer(m.player.ID)
-					close(m.player.Send)
-					w.Events = append(w.Events, m.player.Name+" left")
-				}
+				w.remove(m.player) // does nothing if this player was already replaced
 			case "input":
 				p := m.player
 				p.Fwd, p.Back, p.Left, p.Right = m.F, m.B, m.L, m.R
@@ -160,21 +154,6 @@ func runGame(numBots int, botSpeed float64) {
 
 // slowTick is when a tick counts as slow. The budget is 1/TickRate (33 ms); past it, ticks are skipped.
 const slowTick = 20 * time.Millisecond
-
-// kickExistingHumans removes any existing human player matching name (case-insensitive)
-// so each account only holds one live session, while never deleting server-side AI bots.
-func kickExistingHumans(w *World, name string) {
-	for id, existing := range w.Players {
-		if existing.Bot == nil && strings.EqualFold(existing.Name, name) {
-			delete(w.Players, id)
-			w.forgetPlayer(id)
-			if existing.Send != nil {
-				close(existing.Send)
-				w.Events = append(w.Events, existing.Name+" left")
-			}
-		}
-	}
-}
 
 // tickStats measures how long ticks take and logs it, so a load test or a live demo shows whether
 // the server keeps up. It is used only by the game goroutine, so it needs no lock.
@@ -436,10 +415,12 @@ func handleWS(wr http.ResponseWriter, r *http.Request) {
 		for {
 			select {
 			case b, ok := <-send:
-				if !ok { // the game loop closed send: either removed or replaced by a newer connection
-					conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-					_ = conn.WriteMessage(websocket.CloseMessage,
-						websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "replaced by another session"))
+				if !ok { // the game loop closed send: the player was removed
+					if p.KickReason != "" { // replaced by a newer connection: tell this tab why
+						conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+						conn.WriteMessage(websocket.CloseMessage,
+							websocket.FormatCloseMessage(KickedCloseCode, p.KickReason))
+					}
 					return
 				}
 				conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
