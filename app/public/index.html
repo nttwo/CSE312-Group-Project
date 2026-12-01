@@ -8,115 +8,321 @@
 <meta name="theme-color" content="#14111f">
 <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
 <style>
-  :root { --ink: #1d1a2b; --paper: #fff6e0; --hot: #ff9f43; --bad: #ff5d73; --good: #6be3b0; --muted: #b9b2d6; }
+  /* ===== Palette: change colors HERE only. The home page and the in-game HUD both use these names. ===== */
+  :root {
+    --page: #6b3cf5;    /* home page background */
+    --paper: #fff6e0;   /* stickers, cards, light text */
+    --ink: #1d1a2b;     /* outlines, dark text, hard shadows */
+    --accent: #ff9f43;  /* main buttons, the code sticker's border, crosshair lock-on */
+    --danger: #ff4fa3;  /* errors, lockout, the death screen */
+    --good: #6be3b0;    /* logged in, buffs */
+    --focus: #ffd23f;   /* keyboard focus ring */
+    --cover: #64d2ff; --dash: #ffd166; --sonar: #c77dff;  /* power-up colors */
+    --muted: #b9b2d6;
+    --display: "Segoe UI Black", "Arial Black", "Helvetica Neue", system-ui, sans-serif;
+    --hot: var(--accent); --bad: var(--danger); /* older names, kept so nothing breaks */
+  }
   html, body { margin: 0; height: 100%; background: #14111f; color: var(--paper); font-family: "Trebuchet MS", system-ui, sans-serif; overflow: hidden; }
   canvas { display: block; }
   .hud { position: fixed; pointer-events: none; }
-  #cross { left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid rgba(255,246,224,.7); border-radius: 50%; transition: transform .1s ease, border-color .1s ease, box-shadow .1s ease; }
-  #cross.aimed { border-color: var(--hot); transform: scale(1.35); box-shadow: 0 0 10px rgba(255,159,67,.75); }
-  #me { left: 16px; bottom: 16px; font-size: 15px; background: rgba(20,17,31,.7); padding: 10px 14px; border-radius: 10px; line-height: 1.6; }
-  #me b { color: var(--hot); font-size: 20px; letter-spacing: .1em; }
-  #soundBtn { pointer-events: auto; margin-left: 10px; font: inherit; font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--muted); background: rgba(255,246,224,.08); color: var(--paper); cursor: pointer; vertical-align: middle; }
-  #modBadge, .buffPill { margin-left: 8px; font-size: 13px; font-weight: bold; padding: 3px 9px; border-radius: 6px; vertical-align: middle; display: inline-block; }
-  #modBadge.buff { background: rgba(107,227,176,.22); color: var(--good); border: 1px solid var(--good); }
-  #modBadge.debuff { background: rgba(255,93,115,.26); color: var(--bad); border: 1px solid var(--bad); }
-  .buffPill.cover { background: rgba(100,210,255,.2); color: #64d2ff; border: 1px solid #64d2ff; }
-  .buffPill.dash { background: rgba(255,209,102,.2); color: #ffd166; border: 1px solid #ffd166; }
-  .buffPill.sonar { background: rgba(199,125,255,.22); color: #c77dff; border: 1px solid #c77dff; }
+  /* the HUD uses the same sticker look as the home page: cream panels, ink outlines, hard shadows */
+  /* HUD panels: see-through cream so the game shows behind them; a thin ink outline keeps text readable */
+  .panel { background: color-mix(in srgb, var(--paper) 58%, transparent); color: var(--ink);
+    border: 2px solid color-mix(in srgb, var(--ink) 80%, transparent); border-radius: 12px;
+    box-shadow: 2px 2px 0 color-mix(in srgb, var(--ink) 55%, transparent); }
+  #cross { left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid var(--paper); border-radius: 50%;
+    box-shadow: 0 0 0 1.5px var(--ink); transition: transform .1s ease, background-color .1s ease; }
+  #cross.aimed { background: var(--accent); transform: scale(1.4); }
+  #me { left: 12px; bottom: 12px; padding: 6px 10px; display: grid; gap: 5px; font: 700 12px/1.2 system-ui, "Segoe UI", sans-serif; }
+  #me .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  #me .pills { gap: 4px; }
+  #me .pills:not(:has(> :not([hidden]))) { display: none; } /* no power-ups active: hide the empty row */
+  #hudUser { font: 900 14px/1 var(--display); }
+  #me small { display: block; font: 800 9px/1 system-ui, sans-serif; color: #4f4862; }
+  #me .codeSticker { padding: 2px 8px 3px; background: color-mix(in srgb, var(--paper) 85%, transparent); border: 3px solid var(--accent);
+    border-radius: 8px; box-shadow: 0 0 0 1.5px var(--ink); transform: rotate(-2deg); text-align: center; }
+  #mycode { font: 900 22px/1 var(--display); letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+  #score { font: 900 18px/1 var(--display); }
+  #soundBtn { pointer-events: auto; font: 800 10px/1 system-ui, sans-serif; padding: 3px 7px; border: 1.5px solid var(--ink); border-radius: 999px;
+    background: color-mix(in srgb, var(--paper) 75%, transparent); color: var(--ink); cursor: pointer; }
+  #soundBtn:active { transform: translate(1px, 1px); }
+  #modBadge, .buffPill { display: inline-block; font: 900 10px/1 var(--display); padding: 3px 7px; border: 1.5px solid var(--ink); border-radius: 999px; color: var(--ink); }
+  #modBadge.buff { background: var(--good); }
+  #modBadge.debuff { background: var(--danger); }
+  .buffPill.cover { background: var(--cover); }
+  .buffPill.dash { background: var(--dash); }
+  .buffPill.sonar { background: var(--sonar); }
   #modBadge[hidden], #toast[hidden], #sonar[hidden], .buffPill[hidden] { display: none; }
-  #toast { left: 50%; top: 10%; transform: translateX(-50%); font-size: clamp(16px, 2.5vw, 24px); font-weight: bold; letter-spacing: .04em; padding: 7px 16px; border-radius: 999px; background: rgba(20,17,31,.88); text-shadow: 0 2px 8px rgba(0,0,0,.7); z-index: 3; white-space: nowrap; }
-  #toast.buff { color: var(--good); border: 2px solid var(--good); box-shadow: 0 0 18px rgba(107,227,176,.4); }
-  #toast.debuff { color: var(--bad); border: 2px solid var(--bad); box-shadow: 0 0 22px rgba(255,93,115,.55); }
-  #toast.kill { color: var(--hot); border: 2px solid var(--hot); box-shadow: 0 0 20px rgba(255,159,67,.5); }
-  #toast.cover { color: #64d2ff; border: 2px solid #64d2ff; box-shadow: 0 0 18px rgba(100,210,255,.45); }
-  #toast.dash { color: #ffd166; border: 2px solid #ffd166; box-shadow: 0 0 18px rgba(255,209,102,.45); }
-  #toast.sonar { color: #c77dff; border: 2px solid #c77dff; box-shadow: 0 0 18px rgba(199,125,255,.45); }
-  #sonar { left: 50%; top: 50%; width: 140px; height: 140px; margin: -70px 0 0 -70px; border: 1.5px solid rgba(199,125,255,.48); border-radius: 50%; background: radial-gradient(circle, rgba(199,125,255,.08) 0%, rgba(199,125,255,.02) 65%, transparent 100%); box-shadow: 0 0 18px rgba(199,125,255,.22); z-index: 2; }
-  #sonar .ping { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: #c77dff; box-shadow: 0 0 8px #c77dff, 0 0 14px rgba(199,125,255,.85); }
-  #typed { display: inline-block; min-width: 4.5ch; text-align: center; font-size: 28px; letter-spacing: .25em; padding: 2px 8px; border: 2px solid var(--muted); border-radius: 8px; color: var(--paper); }
-  #typed.locked { border-color: var(--bad); color: var(--bad); }
-  #feed { right: 16px; top: 16px; width: 280px; font-size: 14px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
-  #feed div { background: rgba(20,17,31,.75); padding: 4px 10px; border-radius: 8px; }
-  #board { left: 16px; top: 16px; font-size: 13px; background: rgba(20,17,31,.7); padding: 8px 12px; border-radius: 10px; }
-  #board table { border-collapse: collapse; } #board th, #board td { padding: 1px 6px; }
-  #board th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); text-align: left; padding-bottom: 4px; }
-  #board th.n, #board td.n { text-align: right; }
-  #death { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 12px; background: rgba(75, 8, 22, .76); z-index: 4; pointer-events: none;
-    text-align: center; text-shadow: 0 3px 10px rgba(0,0,0,.55); }
+  #hudBtns { left: 12px; top: 12px; display: flex; gap: 6px; pointer-events: auto; }
+  #hudBtns button { width: 34px; height: 34px; padding: 0; font: 16px/1 system-ui, sans-serif; border: 2px solid var(--ink); border-radius: 10px;
+    background: color-mix(in srgb, var(--paper) 70%, transparent); box-shadow: 2px 2px 0 color-mix(in srgb, var(--ink) 55%, transparent); cursor: pointer; }
+  #hudBtns button:active { transform: translate(1px, 1px); box-shadow: none; }
+  /* Esc menu: the game keeps running behind it (it is multiplayer, so it can't pause) */
+  #menu { position: fixed; inset: 0; z-index: 6; display: grid; place-items: center; background: color-mix(in srgb, var(--ink) 45%, transparent); }
+  #menu[hidden] { display: none; }
+  #menu .menuCard { box-sizing: border-box; width: min(340px, 90vw); display: grid; gap: 12px; padding: 22px; text-align: center; color: var(--ink);
+    background: var(--paper); border: 4px solid var(--ink); border-radius: 22px; box-shadow: 8px 8px 0 var(--ink); transform: rotate(-1deg); }
+  #menu h2 { margin: 0; font: 900 30px/1 var(--display); }
+  #menu .note { margin: 0; font: 700 13px/1.3 system-ui, sans-serif; color: #4f4862; }
+  #menu button { padding: 12px; font: 900 18px/1 var(--display); color: var(--ink); border: 3px solid var(--ink); border-radius: 14px;
+    box-shadow: 4px 4px 0 var(--ink); cursor: pointer; }
+  #menu button:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 var(--ink); }
+  #menuResume { background: var(--accent); }
+  #menuExit { background: var(--paper); }
+  #menu #menuLogout { padding: 4px; background: none; border: 0; box-shadow: none; font: 700 14px/1.2 system-ui, sans-serif; text-decoration: underline; }
+  #menu :focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
+  #guess { left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 4px 6px; }
+  #guess small { font: 800 10px/1 system-ui, sans-serif; color: #4f4862; }
+  #typed { display: inline-block; min-width: 5ch; padding: 4px 2px 4px 9px; text-align: center; font: 900 22px/1 var(--display);
+    letter-spacing: .26em; border: 2px solid var(--ink); border-radius: 8px; background: color-mix(in srgb, #fff 70%, transparent); color: var(--ink); }
+  #typed.locked { background: repeating-linear-gradient(-45deg, var(--danger) 0 8px, color-mix(in srgb, var(--danger) 60%, white) 8px 16px); }
+  /* toasts only flash briefly, so they stay bold (but smaller) to be noticed */
+  #toast { left: 50%; top: 14%; transform: translateX(-50%) rotate(-2deg); z-index: 3; white-space: nowrap; padding: 5px 14px;
+    font: 900 clamp(15px, 2.2vw, 22px)/1.1 var(--display); color: var(--ink); background: var(--paper);
+    border: 3px solid var(--ink); border-radius: 12px; box-shadow: 3px 3px 0 var(--ink); }
+  #toast.buff { background: var(--good); }
+  #toast.debuff { background: var(--danger); }
+  #toast.kill { background: var(--accent); }
+  #toast.cover { background: var(--cover); }
+  #toast.dash { background: var(--dash); }
+  #toast.sonar { background: var(--sonar); }
+  /* sonar: game.js places the dots in pixels for a 140 px circle, so the size must stay 140 px */
+  #sonar { left: 50%; top: 50%; width: 140px; height: 140px; margin: -72px 0 0 -72px; border: 2px solid var(--sonar); border-radius: 50%;
+    background: color-mix(in srgb, var(--sonar) 10%, transparent); box-shadow: 0 0 0 1.5px var(--ink); z-index: 2; }
+  #sonar .ping { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--paper); border: 1.5px solid var(--ink); }
+  #feed { right: 12px; top: 12px; width: min(260px, 40vw); display: flex; flex-direction: column; gap: 4px; align-items: flex-end;
+    font: 700 12px/1.25 system-ui, "Segoe UI", sans-serif; }
+  #feed div { padding: 3px 8px; background: color-mix(in srgb, var(--paper) 58%, transparent); color: var(--ink);
+    border: 1.5px solid color-mix(in srgb, var(--ink) 70%, transparent); border-radius: 10px 10px 2px 10px; }
+  #feed div:first-child { font-weight: 900; background: color-mix(in srgb, var(--paper) 82%, transparent); }
+  #feed div:nth-child(n+4) { opacity: .6; }
+  /* leaderboard: hidden while playing; hold Tab (or tap the trophy button) to show every player */
+  #board { box-sizing: border-box; display: none; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; min-width: min(340px, 90vw);
+    max-height: 70vh; overflow-y: auto; padding: 10px 14px; font: 700 14px/1.35 system-ui, "Segoe UI", sans-serif;
+    background: color-mix(in srgb, var(--paper) 92%, transparent); }
+  #board.open { display: block; pointer-events: auto; } /* pointer events on: a long list can be scrolled */
+  #board::before { content: "Leaderboard"; display: block; margin-bottom: 8px; font: 900 20px/1 var(--display); }
+  #board table { border-collapse: collapse; width: 100%; }
+  #board th, #board td { padding: 3px 8px; }
+  #board th { font: 800 11px/1 system-ui, sans-serif; color: #4f4862; text-align: left; padding-bottom: 5px; border-bottom: 2px solid var(--ink); }
+  #board tbody tr:nth-child(odd) td { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  #board tbody tr.me td { background: color-mix(in srgb, var(--accent) 45%, transparent); font-weight: 900; } /* your own row (after the stripes, so it wins) */
+  #board th.n, #board td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  #death { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    background: color-mix(in srgb, var(--danger) 55%, transparent); z-index: 4; pointer-events: none; text-align: center; }
   #death[hidden] { display: none; }
-  #death h2 { font-size: clamp(42px, 10vw, 92px); letter-spacing: .06em; color: #fff0e8; margin: 0; }
-  #death .killedby { font-size: clamp(16px, 4vw, 24px); color: #ffd7cf; }
-  #death .remaining { font-size: clamp(45px, 12vw, 90px); font-weight: bold; font-variant-numeric: tabular-nums; color: #fff; }
-  #death .hint { font-size: 15px; color: #ffd7cf; }
+  #death h2 { margin: 0; font: 900 clamp(56px, 12vw, 120px)/.95 var(--display); color: var(--paper); -webkit-text-stroke: 3px var(--ink);
+    paint-order: stroke fill; text-shadow: 6px 6px 0 var(--ink); transform: rotate(-4deg); }
+  #death .killedby { padding: 6px 16px; font: 900 clamp(16px, 3.5vw, 22px)/1.2 var(--display); color: var(--ink); background: var(--paper);
+    border: 3px solid var(--ink); border-radius: 999px; box-shadow: 4px 4px 0 var(--ink); }
+  #death .hint { font: 800 15px/1 system-ui, sans-serif; color: var(--ink); }
+  #death .remaining { padding: 6px 22px; font: 900 clamp(44px, 10vw, 80px)/1 var(--display); font-variant-numeric: tabular-nums; color: var(--ink);
+    background: var(--paper); border: 5px solid var(--accent); border-radius: 16px; box-shadow: 0 0 0 3px var(--ink), 6px 6px 0 3px var(--ink); }
+  @media (max-width: 600px) {
+    #me { left: 6px; padding: 5px 8px; gap: 4px; }
+    #hudUser { font-size: 12px; }
+    #mycode { font-size: 18px; }
+    #score { font-size: 15px; }
+    #guess { left: auto; right: 6px; transform: none; padding: 4px 5px; }
+    #guess small { display: none; }
+    #typed { font-size: 18px; }
+    #feed { right: 6px; top: 6px; width: 60vw; font-size: 10.5px; } /* leaves room for the two buttons at top left */
+    #hudBtns { left: 6px; top: 6px; }
+    #toast { top: 28%; font-size: 15px; } /* below the scoreboard and feed, above the crosshair */
+  }
   #debug { right: 16px; bottom: 16px; width: 360px; max-height: 45vh; overflow: auto; font: 11px ui-monospace, Menlo, monospace; white-space: pre; background: rgba(0,0,0,.75); padding: 8px; border-radius: 8px; color: #cfe3ff; }
   #debug[hidden] { display: none; }
-  #start { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(20,17,31,.92); z-index: 5; }
-  #start .card { max-width: 520px; padding: 24px; line-height: 1.5; }
-  #start h1 { margin: 0 0 8px; font-size: 40px; color: var(--hot); }
-  #start input, #start button { font: inherit; font-size: 18px; padding: 8px 12px; border-radius: 8px; border: 2px solid var(--muted); background: rgba(255,246,224,.08); color: var(--paper); }
-  #start input::placeholder { color: var(--muted); }
-  #start button { background: var(--hot); color: var(--ink); border-color: var(--hot); cursor: pointer; font-weight: bold; }
-  #start button.secondary { background: transparent; color: var(--paper); border-color: var(--muted); font-weight: normal; }
-  #start .tabs { display: flex; gap: 8px; margin: 14px 0 10px; }
-  #start .tabs button { flex: 1; background: transparent; color: var(--muted); border-color: var(--muted); font-size: 15px; padding: 6px 10px; }
-  #start .tabs button.active { background: rgba(255,159,67,.18); color: var(--hot); border-color: var(--hot); }
-  #authForm { display: flex; flex-direction: column; gap: 10px; }
-  #authMsg { min-height: 20px; margin-top: 8px; font-size: 14px; color: var(--bad); }
-  #authMsg.ok { color: var(--good); }
-  .auth-status { margin: 14px 0 10px; font-size: 17px; }
-  .auth-status b { color: var(--good); }
-  #start ul { padding-left: 20px; color: var(--muted); }
+  /* ---------- start screen: cartoon "forehead sticker" style ----------
+     Thick ink outlines + hard offset shadows (no blur) + slight tilts = playful but readable.
+     The only automatic motion is the sticker's digits rolling once (off for reduced motion). */
+  #start {
+    --grape: var(--page); --sticker: var(--paper); --tangerine: var(--accent);
+    --bubblegum: var(--danger); --mint: var(--good); --sun: var(--focus);
+    position: fixed; inset: 0; z-index: 5; overflow-y: auto;
+    display: grid; place-items: center; padding: 32px 20px;
+    background: var(--grape) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='200' viewBox='0 0 260 200'%3E%3Cg font-family='Arial Black,Arial,sans-serif' font-weight='900' font-size='20' text-anchor='middle' fill='white' fill-opacity='.1' stroke='white' stroke-opacity='.16' stroke-width='3'%3E%3Cg transform='rotate%28-10 61 49%29'%3E%3Crect x='22' y='32' width='78' height='34' rx='8'/%3E%3Ctext x='61' y='56' stroke='none' fill-opacity='.2'%3E1337%3C/text%3E%3C/g%3E%3Cg transform='rotate%288 190 69%29'%3E%3Crect x='150' y='52' width='80' height='34' rx='8'/%3E%3Ctext x='190' y='76' stroke='none' fill-opacity='.2'%3E9001%3C/text%3E%3C/g%3E%3Cg transform='rotate%28-4 120 149%29'%3E%3Crect x='80' y='132' width='80' height='34' rx='8'/%3E%3Ctext x='120' y='156' stroke='none' fill-opacity='.2'%3E0404%3C/text%3E%3C/g%3E%3C/g%3E%3C/svg%3E") repeat;
+    color: var(--ink); font-family: system-ui, "Segoe UI", Roboto, sans-serif; line-height: 1.45;
+  }
+  #start *, #start *::before, #start *::after { box-sizing: border-box; } /* width includes padding + border */
+  #start .layout { width: min(1000px, 100%); display: grid; grid-template-columns: 1.1fr .9fr; gap: 48px; align-items: center; }
+  #start .hero { display: grid; gap: 22px; justify-items: start; }
+
+  /* the mascot: a bubblegum blob with googly eyes, wearing the same code sticker players wear in game */
+  #start .mascot { position: relative; width: 220px; height: 186px; background: var(--bubblegum);
+    border: 5px solid var(--ink); border-radius: 50% 50% 46% 46% / 58% 58% 42% 42%;
+    box-shadow: 8px 8px 0 var(--ink); transform: rotate(-4deg); }
+  #start .sticker { position: absolute; left: 50%; top: 22px; transform: translateX(-50%) rotate(3deg);
+    display: flex; padding: 4px 10px; background: var(--sticker); border: 5px solid var(--tangerine);
+    border-radius: 12px; box-shadow: 0 0 0 3px var(--ink); font: 900 36px/1 var(--display); color: var(--ink); }
+  #start .reel { display: inline-block; width: .68em; height: 1em; overflow: hidden; text-align: center; }
+  #start .reel > span { display: block; transform: translateY(var(--end));
+    animation: start-roll 1.4s cubic-bezier(.2, .85, .3, 1.12) var(--delay) both; }
+  @keyframes start-roll { from { transform: translateY(0); } to { transform: translateY(var(--end)); } }
+  #start .eye { position: absolute; top: 86px; width: 46px; height: 46px; background: #fff;
+    border: 4px solid var(--ink); border-radius: 50%; }
+  #start .eye::after { content: ""; position: absolute; width: 18px; height: 18px; border-radius: 50%; background: var(--ink); }
+  #start .eye.l { left: 40px; }
+  #start .eye.l::after { left: 5px; bottom: 5px; }
+  #start .eye.r { right: 34px; top: 80px; width: 56px; height: 56px; }
+  #start .eye.r::after { right: 9px; top: 8px; }
+  #start .mouth { position: absolute; left: 50%; bottom: 16px; width: 44px; height: 18px; margin-left: -22px;
+    border: 4px solid var(--ink); border-top: 0; border-radius: 0 0 30px 30px; background: #c2185b; }
+
+  #start h1 { margin: 0; font: 900 clamp(54px, 9vw, 100px)/.92 var(--display); letter-spacing: .01em;
+    color: var(--sticker); -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill;
+    text-shadow: 6px 6px 0 var(--ink); transform: rotate(-3deg); }
+  #start .rules { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; justify-items: start; }
+  #start .rules li { display: flex; align-items: center; gap: 10px; padding: 7px 16px 7px 10px;
+    background: var(--sticker); border: 3px solid var(--ink); border-radius: 999px;
+    box-shadow: 4px 4px 0 var(--ink); font-weight: 800; font-size: 17px; }
+  #start .rules li:nth-child(2) { transform: rotate(1.5deg); }
+  #start .rules li:nth-child(3) { transform: rotate(-1deg); }
+  #start .rules .emoji { font-size: 22px; line-height: 1; }
+
+  /* the join card */
+  #start .card { width: 100%; max-width: 420px; justify-self: center; padding: 26px;
+    background: var(--sticker); border: 4px solid var(--ink); border-radius: 24px;
+    box-shadow: 10px 10px 0 var(--ink); transform: rotate(1deg); }
+  #start h2 { margin: 0 0 14px; font: 900 28px/1.1 var(--display); }
+  #start .tabs { display: flex; gap: 4px; padding: 4px; margin-bottom: 16px;
+    background: #f2e3c2; border: 3px solid var(--ink); border-radius: 999px; }
+  #start .tabs button { flex: 1; padding: 9px 10px; border: 0; border-radius: 999px; background: transparent;
+    color: var(--ink); font: 900 15px/1 var(--display); cursor: pointer; }
+  #start .tabs button.active { background: var(--ink); color: var(--sticker); }
+  #authForm { display: flex; flex-direction: column; gap: 12px; }
+  #start label { display: grid; gap: 5px; font-weight: 800; font-size: 14px; }
+  #start input { font: 600 18px/1.2 system-ui, "Segoe UI", Roboto, sans-serif; padding: 11px 14px;
+    border: 3px solid var(--ink); border-radius: 14px; background: #fff; color: var(--ink); }
+  #start input::placeholder { color: #8a8299; }
+  #start .hint { margin: -4px 0 2px; font-size: 13px; color: #5d556f; }
+  #start .btn-main { padding: 13px 16px; border: 4px solid var(--ink); border-radius: 16px;
+    background: var(--tangerine); color: var(--ink); font: 900 20px/1 var(--display); cursor: pointer;
+    box-shadow: 5px 5px 0 var(--ink); transition: transform .06s, box-shadow .06s; }
+  #start .btn-main:active { transform: translate(3px, 3px); box-shadow: 2px 2px 0 var(--ink); }
+  #start #go { width: 100%; padding: 18px; font-size: 32px; letter-spacing: .02em; }
+  #start .link { margin-top: 14px; padding: 4px 0; border: 0; background: none; color: var(--ink);
+    font: 700 15px/1.2 system-ui, sans-serif; text-decoration: underline; cursor: pointer; }
+  #authMsg { margin-top: 12px; font-weight: 800; font-size: 14px; }
+  #authMsg:not(:empty) { padding: 8px 12px; background: var(--bubblegum); border: 3px solid var(--ink); border-radius: 12px; }
+  #authMsg.ok:not(:empty) { background: var(--mint); }
+  .auth-status { margin: 0 0 16px; font: 900 24px/1.2 var(--display); }
+  .auth-status b { padding: 1px 10px; background: var(--mint); border: 3px solid var(--ink); border-radius: 999px; }
+  #start .controls { margin-top: 18px; padding-top: 14px; border-top: 3px dashed #d9c9a6; font-size: 14px; }
+  #start .controls summary { cursor: pointer; font-weight: 800; }
+  #start .controls dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 10px 0 0; }
+  #start .controls dt { font-weight: 800; }
+  #start .controls dd { margin: 0; }
+  #start :focus-visible { outline: 4px solid var(--sun); outline-offset: 3px; }
   #start[hidden], #authBox[hidden], #playBox[hidden] { display: none; }
-  #pad { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: none; grid-template-columns: repeat(5, 48px); gap: 6px; z-index: 3; }
-  #pad button { height: 44px; font-size: 20px; border-radius: 8px; border: 0; background: rgba(255,246,224,.85); color: var(--ink); }
-  @media (pointer: coarse) { #pad { display: grid; } #me { bottom: 130px; } }
+  @media (max-width: 760px) {
+    #start { place-items: start center; }
+    #start .layout { grid-template-columns: minmax(0, 1fr); gap: 28px; } /* minmax(0,..): a long chip can't widen the page */
+    #start .hero { justify-items: center; text-align: center; }
+    #start .rules { justify-items: center; }
+    #start .rules li { max-width: 100%; font-size: 15px; text-align: left; }
+    #start .card { padding: 20px; transform: none; } /* a tilted full-width card would stick out and scroll sideways */
+    #start .mascot { width: 170px; height: 144px; }
+    #start .sticker { top: 14px; font-size: 28px; }
+    #start .eye { top: 64px; width: 36px; height: 36px; }
+    #start .eye.l { left: 30px; }
+    #start .eye.r { right: 26px; top: 60px; width: 44px; height: 44px; }
+    #start .eye::after { width: 14px; height: 14px; }
+    #start .mouth { bottom: 12px; width: 34px; height: 14px; margin-left: -17px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #start .reel > span { animation: none; }
+    #start .btn-main { transition: none; }
+  }
+  #pad { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); display: none; grid-template-columns: repeat(5, 46px); gap: 6px; z-index: 3; }
+  #pad button { height: 40px; font: 900 18px/1 var(--display); border: 2px solid var(--ink); border-radius: 10px;
+    background: color-mix(in srgb, var(--paper) 75%, transparent); color: var(--ink); box-shadow: 2px 2px 0 color-mix(in srgb, var(--ink) 60%, transparent); }
+  #pad button:active { transform: translate(1px, 1px); box-shadow: none; }
+  /* the touch pad has 12 keys = 3 rows, about 132 px tall, so the card and guess box sit just above it */
+  @media (pointer: coarse) { #pad { display: grid; } #me { bottom: 154px; } #guess { bottom: 154px; } }
 </style>
 </head>
 <body>
 <div id="start">
-  <div class="card">
-    <h1>FACE-OFF</h1>
-    <p>Everyone has a multi-digit code on their forehead. You can only read it when you are close, looking right at them, <i>and they are facing you</i>. Type it before they type yours.</p>
-    <ul>
-      <li>Click the game to look with the mouse (Esc to let go). WASD to move. Arrow keys also turn.</li>
-      <li>Type digits to guess. A wrong guess locks you out for 1.5 s.</li>
-      <li>Press <b>`</b> (backtick) to see exactly what the server sends you. Press <b>M</b> to mute audio.</li>
-      <li>Open a second tab or a second computer on the same network to duel a human.</li>
-    </ul>
-    <div id="authBox">
-      <div class="tabs">
-        <button id="tabLogin" type="button" class="active">Log in</button>
-        <button id="tabRegister" type="button">Register</button>
+  <div class="layout">
+    <section class="hero">
+      <div class="mascot" aria-hidden="true">
+        <div class="sticker"><span class="reel"><span style="--end:-11em;--delay:0.15s">0<br>1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9<br>0<br>1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9</span></span><span class="reel"><span style="--end:-13em;--delay:0.33s">0<br>1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9<br>0<br>1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9</span></span><span class="reel"><span style="--end:-13em;--delay:0.51s">0<br>1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9<br>0<br>1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9</span></span><span class="reel"><span style="--end:-17em;--delay:0.69s">0<br>1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9<br>0<br>1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9</span></span></div>
+        <div class="eye l"></div><div class="eye r"></div><div class="mouth"></div>
       </div>
-      <form id="authForm">
-        <input id="authUser" maxlength="12" placeholder="Username (letters, numbers, _)" autocomplete="username" required>
-        <input id="authPass" type="password" placeholder="Password (8+ chars: A-Z, a-z, 0-9)" autocomplete="current-password" required>
-        <button id="authSubmit" type="submit">Log in</button>
-      </form>
-      <div id="authMsg"></div>
-    </div>
-    <div id="playBox" hidden>
-      <p class="auth-status">Logged in as <b id="loggedUser"></b></p>
-      <p><button id="go" type="button">Play</button> <button id="logoutBtn" type="button" class="secondary">Log out</button></p>
-    </div>
+      <h1>FACE-OFF</h1>
+      <ul class="rules">
+        <li><span class="emoji" aria-hidden="true">👀</span>Get face to face to read their code</li>
+        <li><span class="emoji" aria-hidden="true">⌨️</span>Type it before they type yours</li>
+        <li><span class="emoji" aria-hidden="true">🙈</span>Turn away to hide your own</li>
+      </ul>
+    </section>
+    <section class="card">
+      <div id="authBox">
+        <h2>Who's playing?</h2>
+        <div class="tabs" role="group" aria-label="Log in or create an account">
+          <button id="tabLogin" type="button" class="active">Log in</button>
+          <button id="tabRegister" type="button">New player</button>
+        </div>
+        <form id="authForm">
+          <label>Username <input id="authUser" maxlength="12" placeholder="sneaky_sam" autocomplete="username" required></label>
+          <label>Password <input id="authPass" type="password" autocomplete="current-password" required></label>
+          <p class="hint">8+ characters with A–Z, a–z and 0–9</p>
+          <button id="authSubmit" class="btn-main" type="submit">Log in</button>
+        </form>
+        <div id="authMsg" role="status" aria-live="polite"></div>
+      </div>
+      <div id="playBox" hidden>
+        <p class="auth-status">Ready, <b id="loggedUser"></b>?</p>
+        <button id="go" class="btn-main" type="button">Play</button>
+        <button id="logoutBtn" class="link" type="button">Log out</button>
+      </div>
+      <details class="controls">
+        <summary>Controls</summary>
+        <dl>
+          <dt>Look</dt><dd>Click the game, then move the mouse</dd>
+          <dt>Menu</dt><dd>Esc (or ☰)</dd>
+          <dt>Scores</dt><dd>Hold Tab (or 🏆)</dd>
+          <dt>Move</dt><dd>WASD or arrow keys</dd>
+          <dt>Tag</dt><dd>Type their code; Enter sends it</dd>
+          <dt>Sound</dt><dd>M mutes</dd>
+          <dt>Phone</dt><dd>Drag the left half to walk, the right half to turn, tap the number pad</dd>
+        </dl>
+      </details>
+    </section>
   </div>
 </div>
 
 <div class="hud" id="cross"></div>
 <div class="hud" id="sonar" hidden></div>
 <div class="hud" id="toast" hidden></div>
-<div class="hud" id="board"></div>
+<div class="hud panel" id="board"></div>
+<div class="hud" id="hudBtns"><button id="menuBtn" type="button" title="Menu (Esc)" aria-label="Menu">☰</button><button id="boardBtn" type="button" title="Leaderboard (hold Tab)" aria-label="Leaderboard">🏆</button></div>
 <div class="hud" id="feed"></div>
-<div class="hud" id="me">User <b id="hudUser">---</b> &nbsp; Your code <b id="mycode">---</b> &nbsp; Kills <b id="score">0</b> <span id="modBadge" hidden></span><span id="coverBadge" class="buffPill cover" hidden></span><span id="dashBadge" class="buffPill dash" hidden></span><span id="sonarBadge" class="buffPill sonar" hidden></span> <button id="soundBtn" type="button" title="Toggle 3D audio (M)">Sound: On</button><br>Guess <span id="typed">____</span></div>
+<div class="hud panel" id="me">
+  <div class="row"><b id="hudUser">---</b><button id="soundBtn" type="button" title="Toggle 3D audio (M)">Sound: On</button></div>
+  <div class="row">
+    <div class="codeSticker"><small>your code</small><b id="mycode">---</b></div>
+    <div><small>kills</small><b id="score">0</b></div>
+  </div>
+  <div class="row pills"><span id="modBadge" hidden></span><span id="coverBadge" class="buffPill cover" hidden></span><span id="dashBadge" class="buffPill dash" hidden></span><span id="sonarBadge" class="buffPill sonar" hidden></span></div>
+</div>
+<div class="hud panel" id="guess"><small>guess</small><span id="typed">____</span></div>
 <div id="death" role="status" aria-label="Eliminated; waiting to respawn" hidden>
-  <h2>YOU DIED</h2>
+  <h2>TAGGED!</h2>
   <div id="deathBy" class="killedby">You were tagged</div>
-  <div class="hint">Respawning in</div>
+  <div class="hint">Back in</div>
   <div id="deathCount" class="remaining">2.0s</div>
-  <div class="hint">You cannot move or guess during respawn</div>
 </div>
 <div class="hud" id="debug" hidden></div>
+<div id="menu" hidden>
+  <div class="menuCard" role="dialog" aria-modal="true" aria-labelledby="menuTitle">
+    <h2 id="menuTitle">Menu</h2>
+    <p class="note">The game keeps going while this menu is open.</p>
+    <button id="menuResume" type="button">Resume</button>
+    <button id="menuExit" type="button">Exit to main menu</button>
+    <button id="menuLogout" type="button">Log out</button>
+  </div>
+</div>
 <div id="pad"></div>
 
 <script src="three.min.js"></script>
