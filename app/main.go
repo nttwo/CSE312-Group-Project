@@ -524,15 +524,26 @@ func envInt(k string, d int) int {
 // registerStatic serves the client files. Each file is listed by name so nothing
 // else in ./public is exposed by accident.
 func registerStatic(r *gin.Engine) {
-	r.StaticFile("/", "./public/index.html")
-	r.StaticFile("/game.js", "./public/game.js")
-	r.StaticFile("/three.min.js", "./public/three.min.js")
+	// All client files go through the noCache middleware (see below).
+	s := r.Group("/", noCache)
+	s.StaticFile("/", "./public/index.html")
+	s.StaticFile("/game.js", "./public/game.js")
+	s.StaticFile("/three.min.js", "./public/three.min.js")
 	// PWA files: the manifest makes the site installable as an app (e.g. Microsoft Store).
-	r.StaticFile("/manifest.json", "./public/manifest.json")
+	s.StaticFile("/manifest.json", "./public/manifest.json")
 	// Service worker: must be served from the root so it can control the whole site.
-	r.StaticFile("/sw.js", "./public/sw.js")
+	s.StaticFile("/sw.js", "./public/sw.js")
 	// App icons. Static (not StaticFS) with listing off: /icons/ itself returns 404.
-	r.Static("/icons", "./public/icons")
+	s.Static("/icons", "./public/icons")
+}
+
+// noCache adds "Cache-Control: no-cache". Despite the name, the browser may still keep a copy, but
+// it must ask the server before reusing it; if the file hasn't changed, the server answers
+// 304 Not Modified with no body. Without this header browsers guess how long to keep files, so
+// players could keep running an old game.js for hours after a deploy.
+func noCache(c *gin.Context) {
+	c.Header("Cache-Control", "no-cache")
+	c.Next()
 }
 
 func main() {
