@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -26,11 +27,16 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+type joinReply struct {
+	player *Player
+	lava   []LavaPatch
+}
+
 type inMsg struct {
 	kind   string // "join", "leave", "input", "guess"
 	name   string
 	send   chan []byte
-	reply  chan *Player
+	reply  chan joinReply
 	player *Player
 
 	// input
@@ -66,12 +72,22 @@ type youView struct {
 	X        float64 `json:"x"`
 	Y        float64 `json:"y"`
 	Code     string  `json:"code"`
+	CodeMod  int     `json:"codeMod,omitempty"`
+	ModMs    int64   `json:"modMs,omitempty"`
+	CoverMs  int64   `json:"coverMs,omitempty"`
+	DashMs   int64   `json:"dashMs,omitempty"`
+	SonarMs  int64   `json:"sonarMs,omitempty"`
+	Picked   string  `json:"picked,omitempty"`
 	Score    int     `json:"score"`
 	LockedMs int64   `json:"lockedMs"`
 	Yaw      float64 `json:"yaw"`
 	Spawns   int     `json:"spawns"`
 	DeadMs   int64   `json:"deadMs"`
 	KilledBy string  `json:"killedBy,omitempty"`
+}
+type sonarPing struct {
+	Ang  float64 `json:"ang"`
+	Dist float64 `json:"dist"`
 }
 type scoreRow struct {
 	Name   string `json:"name"`
@@ -83,6 +99,8 @@ type stateMsg struct {
 	T       string       `json:"t"`
 	You     youView      `json:"you"`
 	Players []viewPlayer `json:"players"`
+	Pickups []Pickup     `json:"pickups,omitempty"`
+	Sonar   []sonarPing  `json:"sonar,omitempty"`
 	Events  []string     `json:"events,omitempty"`
 	Board   []scoreRow   `json:"board,omitempty"`
 }
@@ -91,6 +109,7 @@ func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
 func runGame(numBots int, botSpeed float64) {
 	w := NewWorld()
+	w.spawnHazards()
 	for i := 0; i < numBots && i < len(botNames); i++ {
 		w.AddPlayer(botNames[i], nil, &BotBrain{TypeSpeed: botSpeed})
 	}
@@ -105,7 +124,8 @@ func runGame(numBots int, botSpeed float64) {
 		case m := <-inbox:
 			switch m.kind {
 			case "join":
-				m.reply <- w.join(m.name, m.send) // replaces an older connection of the same user
+				// one connection per username: replaces an older connection of the same user (humans only)
+				m.reply <- joinReply{player: w.join(m.name, m.send), lava: w.Lava}
 			case "leave":
 				w.remove(m.player) // does nothing if this player was already replaced
 			case "input":
@@ -179,6 +199,7 @@ func (w *World) simulate(now time.Time, dt float64) {
 		}
 		w.move(p, dt)
 	}
+	w.advanceModifiers(now)
 	w.learnCodes(now) // after moving, so dossiers match what players can read this tick
 }
 
@@ -195,10 +216,40 @@ func (w *World) broadcast(now time.Time, withBoard bool) {
 		if me.Send == nil {
 			continue
 		}
-		msg := stateMsg{T: "state", Events: w.Events, Board: board}
+		msg := stateMsg{T: "state", Pickups: w.Pickups, Events: w.Events, Board: board}
 		msg.You = youView{
 			ID: me.ID, X: round2(me.X), Y: round2(me.Y),
-			Code: me.Code, Score: me.Score, Yaw: round2(me.Yaw), Spawns: me.Spawns,
+			Code: me.Code, CodeMod: me.CodeMod, Picked: me.LastPickup, Score: me.Score, Yaw: round2(me.Yaw), Spawns: me.Spawns,
+		}
+		me.LastPickup = ""
+		if me.CodeMod != 0 && !me.ModUntil.IsZero() {
+			if left := me.ModUntil.Sub(now); left > 0 {
+				msg.You.ModMs = left.Milliseconds()
+			}
+		}
+		if me.Covered {
+			msg.You.CoverMs = me.CoverUntil.Sub(now).Milliseconds()
+		}
+		if me.Dashing {
+			msg.You.DashMs = me.DashUntil.Sub(now).Milliseconds()
+		}
+		if me.SonarActive {
+			msg.You.SonarMs = me.SonarUntil.Sub(now).Milliseconds()
+			for _, o := range w.Players {
+				if o == me || !o.DeadUntil.IsZero() {
+					continue
+				}
+				if d := math.Hypot(o.X-me.X, o.Y-me.Y); d <= SonarRange {
+					msg.Sonar = append(msg.Sonar, sonarPing{
+						Ang:  round2(math.Atan2(o.Y-me.Y, o.X-me.X)),
+						Dist: round2(d),
+					})
+				}
+			}
+			sort.Slice(msg.Sonar, func(i, j int) bool { return msg.Sonar[i].Dist < msg.Sonar[j].Dist })
+			if len(msg.Sonar) > 12 {
+				msg.Sonar = msg.Sonar[:12]
+			}
 		}
 		if !me.DeadUntil.IsZero() {
 			msg.You.DeadMs = int64(math.Ceil(me.DeadUntil.Sub(now).Seconds() * 1000))
@@ -342,13 +393,14 @@ func handleWS(wr http.ResponseWriter, r *http.Request) {
 	})
 
 	send := make(chan []byte, 8)
-	reply := make(chan *Player)
+	reply := make(chan joinReply)
 	inbox <- inMsg{kind: "join", name: name, send: send, reply: reply}
-	p := <-reply
+	joined := <-reply
+	p := joined.player
 
 	// first message: the map and the rules, so the client can draw the maze
 	hello, _ := json.Marshal(map[string]any{"t": "welcome", "id": p.ID, "map": MapRows,
-		"readRange": ReadRange, "digits": CodeDigits})
+		"readRange": ReadRange, "digits": CodeDigits, "lava": joined.lava})
 	conn.WriteMessage(websocket.TextMessage, hello)
 
 	// writer goroutine: the ONLY goroutine that writes to conn from here on
@@ -407,8 +459,8 @@ func handleWS(wr http.ResponseWriter, r *http.Request) {
 		case "input":
 			inbox <- inMsg{kind: "input", player: p, F: m.F, B: m.B, L: m.L, R: m.R, Yaw: m.Yaw}
 		case "guess":
-			// only "000"-"999": anything else is dropped, so a malformed guess can't cost a lockout
-			if len(m.Code) == CodeDigits && allDigits(m.Code) {
+			// Allow variable length codes (MinCodeDigits..MaxCodeDigits) from powerups/lava.
+			if len(m.Code) >= MinCodeDigits && len(m.Code) <= MaxCodeDigits && allDigits(m.Code) {
 				inbox <- inMsg{kind: "guess", player: p, Code: m.Code}
 			}
 		}

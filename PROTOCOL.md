@@ -57,7 +57,7 @@ URL: `ws://<host>/ws` locally, `wss://<host>/ws` when deployed.
 - The server reads at most **1024 bytes** per message (`SetReadLimit(1024)`). A bigger message closes the connection.
 - Invalid JSON and unknown `t` values are ignored. There are no error messages to the client.
 - Heartbeat: the server pings every **20 s** and drops the connection if no pong arrives within **30 s**. Browsers answer pings automatically.
-- **One connection per username.** If a user connects while a connection of theirs is already in the game, the **older** connection is removed from the game and closed with close code **4001** (reason `"replaced by a newer connection"`); the newer one joins as a fresh player. Bots are never replaced, even if a user has a bot's name.
+- **One connection per username.** If a user connects while a connection of theirs is already in the game, the **older** connection is removed (usernames are compared case-insensitively, and auth refuses to register bot names, so a user can never replace a bot) from the game and closed with close code **4001** (reason `"replaced by a newer connection"`); the newer one joins as a fresh player. Bots are never replaced, even if a user has a bot's name.
 - Close codes the server sends:
 
   | Code | Meaning | Client should |
@@ -104,8 +104,7 @@ Sent when the player has typed a full code.
 
 Server rules:
 - There is **no target field**. The server looks for a player you can read right now (`canRead`) who wears that code.
-- Today the guess is dropped unless `code` is exactly `CodeDigits` (3) characters long. Non-digits such as `"abc"` get through and count as a wrong guess.
-- **PLANNED:** the server also drops a code that isn't all digits `0-9`, so it doesn't cost the sender a lockout.
+- Today the guess is dropped unless `code` is `1` to `CodeDigits+1` (`5`) ASCII digits (`0-9`). Non-digits such as `"aaaa"` are dropped cleanly without costing a lockout.
 - A wrong guess locks the player out briefly (`lockedMs`).
 - A guess sent while you are **dead or still locked out** is ignored completely: no tag, no new lockout, no event.
 - There is no direct reply. The result shows up in the next `state` (`events`, `score`, `lockedMs`). So the client can't tell an ignored guess from a guess that missed, except that `lockedMs` doesn't restart.
@@ -117,7 +116,7 @@ Server rules:
 Sent once, right after the connection opens, before any `state`.
 
 ```json
-{"t":"welcome","id":5,"map":["######","#....#","######"],"readRange":6,"digits":3}
+{"t":"welcome","id":5,"map":["######","#....#","######"],"readRange":6,"digits":4,"lava":[{"x":11.5,"y":7.5,"r":0.95}]}
 ```
 
 | Field | Type | Meaning |
@@ -126,7 +125,8 @@ Sent once, right after the connection opens, before any `state`.
 | `id` | int | Your player id. Matches `you.id` in `state` |
 | `map` | array of strings | The maze, one string per row. `#` = wall, `.` = floor. Row index = y, character index = x |
 | `readRange` | number | How close (tiles) you must be to read a code (`ReadRange`, 6.0) |
-| `digits` | int | Code length (`CodeDigits`, 3) |
+| `digits` | int | Base code length (`CodeDigits`, 4) |
+| `lava` | array | Static circular floor lava patches `{x, y, r}` that reduce code length by 1 down to 1 digit. **Key left out** if none |
 
 ### `state`
 
@@ -155,6 +155,8 @@ Example while dead:
 | `t` | string | Always `"state"` |
 | `you` | object | You, as in the next table. Always present |
 | `players` | array | Other players you can see (`canSee`). Always present, may be `[]`. Players behind you or behind a wall are left out entirely |
+| `pickups` | array | Active powerup pickups `{id, kind, x, y}` (`plus1`, `cover`, `reroll`, `dash`, `sonar`). **Key left out** when none |
+| `sonar` | array | Directional `{ang, dist}` pings (no IDs/names/codes) within `14` tiles while Sonar Ping is active. **Key left out** otherwise |
 | `events` | array of strings | What happened since the last tick. **Key left out** when there are none |
 | `board` | array | Scoreboard, sent once a second (every 30th tick). **Key left out** otherwise |
 
@@ -165,6 +167,12 @@ Example while dead:
 | `id` | int | Your player id |
 | `x`, `y` | number | Position in tiles, rounded to 2 decimals |
 | `code` | string | Your own code. `""` while dead |
+| `codeMod` | int | Active code-length modifier (`-3`..`+1`). **Key left out** when `0` |
+| `modMs` | int | ms left before `codeMod` resets to `0`. **Key left out** when `0` |
+| `coverMs` | int | ms left on Code Cover (`3s` hidden code). **Key left out** when `0` |
+| `dashMs` | int | ms left on Dash (`6s` speed boost). **Key left out** when `0` |
+| `sonarMs` | int | ms left on Sonar Ping (`4s` radar). **Key left out** when `0` |
+| `picked` | string | Powerup `kind` picked up this tick (`plus1`, `cover`, `reroll`, `dash`, `sonar`). **Key left out** otherwise |
 | `score` | int | Your score |
 | `lockedMs` | int | ms left in the wrong-guess lockout, `0` if none |
 | `yaw` | number | Facing angle (radians) as the server has it, 2 decimals |
