@@ -285,3 +285,20 @@ func TestWSSingleSessionPerUsername(t *testing.T) {
 	}
 	t.Fatal("never received scoreboard frame on conn2")
 }
+
+func TestJoinDoesNotDeleteBotWithSameName(t *testing.T) {
+	w := NewWorld()
+	bot := w.AddPlayer("Waffle", nil, &BotBrain{TypeSpeed: 2.5})
+	humanSend := make(chan []byte, 1)
+	human := w.AddPlayer("Alice", humanSend, nil)
+
+	kickExistingHumans(w, "waffle")
+	if _, ok := w.Players[bot.ID]; !ok {
+		t.Fatal("expected bot Waffle to remain in world when human with same name joins")
+	}
+
+	kickExistingHumans(w, "alice")
+	if _, ok := w.Players[human.ID]; ok {
+		t.Fatal("expected duplicate human session Alice to be evicted")
+	}
+}

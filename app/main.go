@@ -124,17 +124,8 @@ func runGame(numBots int, botSpeed float64) {
 		case m := <-inbox:
 			switch m.kind {
 			case "join":
-				// Enforce one active player per username (case-insensitive): kick any existing connection or bot with the same name.
-				for id, existing := range w.Players {
-					if strings.EqualFold(existing.Name, m.name) {
-						delete(w.Players, id)
-						w.forgetPlayer(id)
-						if existing.Send != nil {
-							close(existing.Send)
-							w.Events = append(w.Events, existing.Name+" left")
-						}
-					}
-				}
+				// Enforce one active session per human username (case-insensitive) without evicting AI bots.
+				kickExistingHumans(w, m.name)
 				m.reply <- joinReply{player: w.AddPlayer(m.name, m.send, nil), lava: w.Lava}
 			case "leave":
 				if _, ok := w.Players[m.player.ID]; ok {
@@ -169,6 +160,21 @@ func runGame(numBots int, botSpeed float64) {
 
 // slowTick is when a tick counts as slow. The budget is 1/TickRate (33 ms); past it, ticks are skipped.
 const slowTick = 20 * time.Millisecond
+
+// kickExistingHumans removes any existing human player matching name (case-insensitive)
+// so each account only holds one live session, while never deleting server-side AI bots.
+func kickExistingHumans(w *World, name string) {
+	for id, existing := range w.Players {
+		if existing.Bot == nil && strings.EqualFold(existing.Name, name) {
+			delete(w.Players, id)
+			w.forgetPlayer(id)
+			if existing.Send != nil {
+				close(existing.Send)
+				w.Events = append(w.Events, existing.Name+" left")
+			}
+		}
+	}
+}
 
 // tickStats measures how long ticks take and logs it, so a load test or a live demo shows whether
 // the server keeps up. It is used only by the game goroutine, so it needs no lock.

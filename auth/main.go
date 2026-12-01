@@ -33,6 +33,23 @@ const (
 
 var usernameRe = regexp.MustCompile(`^[A-Za-z0-9_]{1,12}$`)
 
+// reservedUsernames matches the server's AI bot names (app/bots.go) case-insensitively
+// so players cannot register or impersonate bot names.
+var reservedUsernames = map[string]bool{
+	"waffle": true,
+	"noodle": true,
+	"pickle": true,
+	"gizmo":  true,
+	"bean":   true,
+	"toast":  true,
+	"kazoo":  true,
+	"spork":  true,
+}
+
+func isReservedUsername(name string) bool {
+	return reservedUsernames[strings.ToLower(name)]
+}
+
 type credentials struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
@@ -258,6 +275,17 @@ func main() {
 		log.Fatalf("dummy bcrypt hash: %v", err)
 	}
 
+	r := newAuthRouter(db, privKey, pubKey, pubPEM, dummyHash)
+
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	log.Printf("Auth server listening on :%s", port)
+	log.Fatal(r.Run(":" + port))
+}
+
+func newAuthRouter(db *sql.DB, privKey *rsa.PrivateKey, pubKey *rsa.PublicKey, pubPEM []byte, dummyHash []byte) *gin.Engine {
 	r := gin.Default()
 	r.SetTrustedProxies(nil)
 
@@ -279,6 +307,10 @@ func main() {
 		}
 		if !usernameRe.MatchString(req.Username) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Username must be 1-12 letters, numbers, or underscores"})
+			return
+		}
+		if isReservedUsername(req.Username) {
+			c.JSON(http.StatusConflict, gin.H{"error": "Username already exists"})
 			return
 		}
 		if !validPassword(req.Password) {
@@ -419,10 +451,5 @@ func main() {
 		c.Data(http.StatusOK, "text/plain; charset=utf-8", pubPEM)
 	})
 
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
-	log.Printf("Auth server listening on :%s", port)
-	log.Fatal(r.Run(":" + port))
+	return r
 }
