@@ -68,7 +68,8 @@ func connectDB(dsn string) *sql.DB {
 			username TEXT UNIQUE NOT NULL,
 			password_hash TEXT NOT NULL,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-		)
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS users_lower_username_idx ON users (LOWER(username));
 	`)
 	if err != nil {
 		log.Fatalf("could not create users table: %v", err)

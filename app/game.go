@@ -25,9 +25,40 @@ const (
 	LockoutMax   = 6 * time.Second         // the doubling stops here
 	StreakReset  = 20 * time.Second        // this long without a wrong guess and the next lockout is short again
 	DossierTTL   = 60 * time.Second        // a code you read stays usable this long (if it is still theirs)
-	RespawnDelay = 2 * time.Second         // show the eliminated player a countdown before respawning
-	CodeDigits   = 4
+	RespawnDelay  = 2 * time.Second         // show the eliminated player a countdown before respawning
+	CodeDigits    = 4
+	MinCodeDigits = 1
+	MaxCodeDigits = CodeDigits + 1
+	ModDuration   = 8 * time.Second
+	CoverDuration = 3 * time.Second
+	DashDuration  = 6 * time.Second
+	SonarDuration = 4 * time.Second
+	DashMult      = 1.6
+	SonarRange    = 14.0
+	LavaWait      = 4 * time.Second
+	PickupRadius  = 0.70
+	PickupRespawn = 12 * time.Second
 )
+
+var pickupKinds = []string{"plus1", "cover", "reroll", "dash", "sonar"}
+
+type Pickup struct {
+	ID   int     `json:"id"`
+	Kind string  `json:"kind"`
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+}
+
+type pendingPickupSpawn struct {
+	At   time.Time
+	Kind string
+}
+
+type LavaPatch struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	R float64 `json:"r"`
+}
 
 // knownCode is one entry in a player's dossier: a code they read, and when they last read it.
 type knownCode struct {
@@ -57,32 +88,42 @@ var mazeMap = []string{
 	"######################",
 }
 
-// plazaMap is a tactical arena, mirrored left-right and top-bottom so no area is better than its
-// mirror image. North and south halls give long sightlines; the corner rooms are close quarters
-// with pillars to hide your face behind; 1-tile doorways are chokepoints; the central plaza is
-// the contested area, with pillars as cover; gaps beside the plaza are flanking routes.
+// plazaMap is a 51x31 tactical arena (1,251 floor tiles for 40-50 players), mirrored left-right
+// and top-bottom so no area is better than its mirror image. North/south halls give sightlines;
+// corner rooms and wings have pillars for cover; 1-tile tunnels carry lava hazards; central plaza
+// and 4-tile diagonal flanks keep movement flowing without bottlenecks.
 var plazaMap = []string{
-	"###################################",
-	"#.......#.................#.......#",
-	"#.......#.................#.......#",
-	"#..##...#...##.......##...#...##..#",
-	"#..##.......#.........#.......##..#",
-	"#.......#...#.........#...#.......#",
-	"###.#####...##.#####.##...#####.###",
-	"#.......#.................#.......#",
-	"#.......#.....#.....#.....#.......#",
-	"#...#.........#.....#.........#...#",
-	"#...#............#............#...#",
-	"#...#.........#.....#.........#...#",
-	"#.......#.....#.....#.....#.......#",
-	"#.......#.................#.......#",
-	"###.#####...##.#####.##...#####.###",
-	"#.......#...#.........#...#.......#",
-	"#..##.......#.........#.......##..#",
-	"#..##...#...##.......##...#...##..#",
-	"#.......#.................#.......#",
-	"#.......#.................#.......#",
-	"###################################",
+	"###################################################",
+	"#...........#.........................#...........#",
+	"#...........#.........................#...........#",
+	"#...##......#............#............#......##...#",
+	"#...##...........##.............##...........##...#",
+	"#................##.............##................#",
+	"#.......#...#.........................#...#.......#",
+	"#...........#.........................#...........#",
+	"#...........#.........................#...........#",
+	"#####.#######....###.#########.###....#######.#####",
+	"#...........#....#...............#....#...........#",
+	"#...........#....#...............#....#...........#",
+	"#...........#........#.......#........#...........#",
+	"#....#......#.........................#......#....#",
+	"#.................................................#",
+	"#.......#.................................#.......#",
+	"#.................................................#",
+	"#....#......#.........................#......#....#",
+	"#...........#........#.......#........#...........#",
+	"#...........#....#...............#....#...........#",
+	"#...........#....#...............#....#...........#",
+	"#####.#######....###.#########.###....#######.#####",
+	"#...........#.........................#...........#",
+	"#...........#.........................#...........#",
+	"#.......#...#.........................#...#.......#",
+	"#................##.............##................#",
+	"#...##...........##.............##...........##...#",
+	"#...##......#............#............#......##...#",
+	"#...........#.........................#...........#",
+	"#...........#.........................#...........#",
+	"###################################################",
 }
 
 // maps lists every map the MAP setting can choose.
@@ -135,17 +176,32 @@ type Player struct {
 	WrongStreak int       // wrong guesses in a row (sets the next lockout length)
 	LastWrong   time.Time // when the last wrong guess happened
 
+	CodeMod     int       // offset from CodeDigits (-3..+1), giving 1..5 digit codes
+	ModUntil    time.Time // when CodeMod resets back to 0
+	LavaUntil   time.Time // cooldown before lava shrinks CodeMod again
+	CoverUntil  time.Time
+	DashUntil   time.Time
+	SonarUntil  time.Time
+	Covered     bool
+	Dashing     bool
+	SonarActive bool
+	LastPickup  string
+
 	Bot  *BotBrain   // nil for humans
 	Send chan []byte // nil for bots
 }
 
 type World struct {
-	Players map[int]*Player
-	nextID  int
-	Events  []string // things that happened this tick, sent to everyone
+	Players       map[int]*Player
+	nextID        int
+	Events        []string // things that happened this tick, sent to everyone
+	Pickups       []Pickup
+	Lava          []LavaPatch
+	nextPickupID  int
+	pendingPickup []pendingPickupSpawn
 }
 
-func NewWorld() *World { return &World{Players: map[int]*Player{}, nextID: 1} }
+func NewWorld() *World { return &World{Players: map[int]*Player{}, nextID: 1, nextPickupID: 1} }
 
 func isWall(x, y float64) bool {
 	r, c := int(math.Floor(y)), int(math.Floor(x))
@@ -200,7 +256,7 @@ func canSee(v, t *Player) bool {
 
 // canRead: may viewer v know target t's code right now? This is THE rule of the game.
 func canRead(v, t *Player) bool {
-	if !v.DeadUntil.IsZero() || !t.DeadUntil.IsZero() {
+	if !v.DeadUntil.IsZero() || !t.DeadUntil.IsZero() || t.Covered {
 		return false
 	}
 	if math.Hypot(t.X-v.X, t.Y-v.Y) > ReadRange {
@@ -215,27 +271,86 @@ func canRead(v, t *Player) bool {
 	return lineOfSight(v.X, v.Y, t.X, t.Y)
 }
 
-func (w *World) newCode() string {
-	for {
-		c := fmt.Sprintf("%0*d", CodeDigits, rand.Intn(int(math.Pow10(CodeDigits))))
-		taken := false
-		for _, p := range w.Players {
-			if p.Code == c {
-				taken = true
+func (w *World) codeDigitsFor(p *Player) int {
+	n := CodeDigits + p.CodeMod
+	if n < MinCodeDigits {
+		return MinCodeDigits
+	}
+	if n > MaxCodeDigits {
+		return MaxCodeDigits
+	}
+	return n
+}
+
+func (w *World) codeTaken(c string) bool {
+	for _, p := range w.Players {
+		if p.Code == c {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *World) newCodeOfLength(length int) string {
+	if length < MinCodeDigits {
+		length = MinCodeDigits
+	}
+	if length > MaxCodeDigits {
+		length = MaxCodeDigits
+	}
+	// When down to 1 digit (only 10 codes), try all 10 in shuffled order before falling back to 2 digits
+	// so 40-50 players can never deadlock.
+	if length == 1 {
+		for _, d := range rand.Perm(10) {
+			c := fmt.Sprintf("%d", d)
+			if !w.codeTaken(c) {
+				return c
 			}
 		}
-		if !taken {
+		length = 2
+	}
+	maxVal := int(math.Pow10(length))
+	for {
+		c := fmt.Sprintf("%0*d", length, rand.Intn(maxVal))
+		if !w.codeTaken(c) {
 			return c
 		}
 	}
 }
 
-// Respawn on a random floor tile, preferring one far from everybody else.
-func (w *World) respawn(p *Player) {
+func (w *World) newCode() string {
+	return w.newCodeOfLength(CodeDigits)
+}
+
+// assignFreshCode gives p a new unique code matching their current modifier, different from their previous one.
+func (w *World) assignFreshCode(p *Player) {
 	previousCode := p.Code
+	digits := w.codeDigitsFor(p)
+	p.Code = ""
+	for {
+		c := w.newCodeOfLength(digits)
+		if c != previousCode {
+			p.Code = c
+			return
+		}
+	}
+}
+
+// Respawn on a random floor tile, preferring one far from everybody else and clear of lava.
+func (w *World) respawn(p *Player) {
 	p.DeadUntil = time.Time{}
 	p.KilledBy = ""
 	p.LockedUntil = time.Time{}
+	p.CodeMod = 0
+	p.ModUntil = time.Time{}
+	p.LavaUntil = time.Time{}
+	p.CoverUntil = time.Time{}
+	p.DashUntil = time.Time{}
+	p.SonarUntil = time.Time{}
+	p.Covered = false
+	p.Dashing = false
+	p.SonarActive = false
+	p.LastPickup = ""
 	p.Fwd, p.Back, p.Left, p.Right = false, false, false, false
 	if p.Bot != nil {
 		*p.Bot = BotBrain{TypeSpeed: p.Bot.TypeSpeed}
@@ -247,6 +362,9 @@ func (w *World) respawn(p *Player) {
 			continue
 		}
 		x, y := float64(c)+0.5, float64(r)+0.5
+		if w.inLava(x, y, 0.5) {
+			continue
+		}
 		near := 99.0
 		for _, o := range w.Players {
 			if o != p {
@@ -270,11 +388,187 @@ func (w *World) respawn(p *Player) {
 		}
 	}
 	p.Spawns++
-	p.Code = ""
-	for {
-		p.Code = w.newCode()
-		if p.Code != previousCode {
-			break
+	w.assignFreshCode(p)
+}
+
+func (w *World) inLava(x, y, pad float64) bool {
+	for _, lv := range w.Lava {
+		if math.Hypot(x-lv.X, y-lv.Y) <= lv.R+pad {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *World) spawnOnePickup(kind string) {
+	if kind == "" {
+		kind = pickupKinds[rand.Intn(len(pickupKinds))]
+	}
+	for try := 0; try < 60; try++ {
+		r, c := rand.Intn(len(MapRows)), rand.Intn(len(MapRows[0]))
+		if MapRows[r][c] == '#' {
+			continue
+		}
+		x, y := float64(c)+0.5, float64(r)+0.5
+		if w.inLava(x, y, 0.7) {
+			continue
+		}
+		dup := false
+		for _, pk := range w.Pickups {
+			if math.Hypot(x-pk.X, y-pk.Y) < 2.0 {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			w.Pickups = append(w.Pickups, Pickup{ID: w.nextPickupID, Kind: kind, X: x, Y: y})
+			w.nextPickupID++
+			return
+		}
+	}
+}
+
+// spawnHazards initializes lava patches and powerup pickups on open floor tiles.
+func (w *World) spawnHazards() {
+	w.Lava = nil
+	if len(MapRows[0]) >= 30 {
+		// Plaza arena (51x31): 4 diagonal flank pools, 8 narrow 1-tile choke tunnels,
+		// 4 hall/wing pools, and 4 central plaza ring hazards (20 symmetric patches total).
+		candidates := []LavaPatch{
+			{X: 15.5, Y: 11.5, R: 0.95},
+			{X: 35.5, Y: 11.5, R: 0.95},
+			{X: 15.5, Y: 19.5, R: 0.95},
+			{X: 35.5, Y: 19.5, R: 0.95},
+			{X: 5.5, Y: 9.5, R: 0.56},
+			{X: 45.5, Y: 9.5, R: 0.56},
+			{X: 5.5, Y: 21.5, R: 0.56},
+			{X: 45.5, Y: 21.5, R: 0.56},
+			{X: 20.5, Y: 9.5, R: 0.56},
+			{X: 30.5, Y: 9.5, R: 0.56},
+			{X: 20.5, Y: 21.5, R: 0.56},
+			{X: 30.5, Y: 21.5, R: 0.56},
+			{X: 25.5, Y: 5.5, R: 1.05},
+			{X: 25.5, Y: 25.5, R: 1.05},
+			{X: 3.5, Y: 15.5, R: 0.95},
+			{X: 47.5, Y: 15.5, R: 0.95},
+			{X: 23.5, Y: 13.5, R: 0.85},
+			{X: 27.5, Y: 13.5, R: 0.85},
+			{X: 23.5, Y: 17.5, R: 0.85},
+			{X: 27.5, Y: 17.5, R: 0.85},
+		}
+		for _, lv := range candidates {
+			if !isWall(lv.X, lv.Y) {
+				w.Lava = append(w.Lava, lv)
+			}
+		}
+	} else {
+		// Maze fallback: keep pools away from row 13 rule tests.
+		for _, lv := range []LavaPatch{{X: 11.5, Y: 5.5, R: 0.85}, {X: 16.5, Y: 9.5, R: 0.85}} {
+			if !isWall(lv.X, lv.Y) {
+				w.Lava = append(w.Lava, lv)
+			}
+		}
+	}
+	count := len(pickupKinds) * 2
+	if len(MapRows[0]) < 40 {
+		count = len(pickupKinds)
+	}
+	if len(MapRows[0]) < 25 {
+		count = 3
+	}
+	for i := 0; i < count; i++ {
+		w.spawnOnePickup(pickupKinds[i%len(pickupKinds)])
+	}
+}
+
+func (w *World) applyPickup(p *Player, kind string, now time.Time) {
+	p.LastPickup = kind
+	switch kind {
+	case "plus1":
+		if p.CodeMod < 1 {
+			p.CodeMod++
+		}
+		p.ModUntil = now.Add(ModDuration)
+		w.assignFreshCode(p)
+		w.Events = append(w.Events, p.Name+" picked up +1 Digit")
+	case "cover":
+		p.CoverUntil = now.Add(CoverDuration)
+		p.Covered = true
+		w.Events = append(w.Events, p.Name+" picked up Code Cover")
+	case "reroll":
+		w.assignFreshCode(p)
+		w.Events = append(w.Events, p.Name+" scrambled their code")
+	case "dash":
+		p.DashUntil = now.Add(DashDuration)
+		p.Dashing = true
+		w.Events = append(w.Events, p.Name+" picked up Dash")
+	case "sonar":
+		p.SonarUntil = now.Add(SonarDuration)
+		p.SonarActive = true
+		w.Events = append(w.Events, p.Name+" activated Sonar Ping")
+	}
+}
+
+// advanceModifiers handles buff/debuff expiry, pickup collection/respawn, and lava hits.
+func (w *World) advanceModifiers(now time.Time) {
+	// Respawn consumed pickups
+	keptPending := w.pendingPickup[:0]
+	for _, pending := range w.pendingPickup {
+		if !now.Before(pending.At) {
+			w.spawnOnePickup(pending.Kind)
+		} else {
+			keptPending = append(keptPending, pending)
+		}
+	}
+	w.pendingPickup = keptPending
+
+	for _, p := range w.Players {
+		if !p.DeadUntil.IsZero() {
+			continue
+		}
+		if p.CodeMod != 0 && !p.ModUntil.IsZero() && !now.Before(p.ModUntil) {
+			p.CodeMod = 0
+			p.ModUntil = time.Time{}
+			w.assignFreshCode(p)
+			if p.Send != nil {
+				w.Events = append(w.Events, p.Name+"'s code length returned to normal")
+			}
+		}
+		p.Covered = !p.CoverUntil.IsZero() && now.Before(p.CoverUntil)
+		if !p.Covered {
+			p.CoverUntil = time.Time{}
+		}
+		p.Dashing = !p.DashUntil.IsZero() && now.Before(p.DashUntil)
+		if !p.Dashing {
+			p.DashUntil = time.Time{}
+		}
+		p.SonarActive = !p.SonarUntil.IsZero() && now.Before(p.SonarUntil)
+		if !p.SonarActive {
+			p.SonarUntil = time.Time{}
+		}
+
+		// Pickups
+		for i := 0; i < len(w.Pickups); i++ {
+			pk := w.Pickups[i]
+			if math.Hypot(p.X-pk.X, p.Y-pk.Y) <= PickupRadius {
+				w.Pickups = append(w.Pickups[:i], w.Pickups[i+1:]...)
+				w.pendingPickup = append(w.pendingPickup, pendingPickupSpawn{At: now.Add(PickupRespawn), Kind: pk.Kind})
+				w.applyPickup(p, pk.Kind, now)
+				break
+			}
+		}
+		// Lava (-1 digit down to MinCodeDigits=1)
+		for _, lv := range w.Lava {
+			if math.Hypot(p.X-lv.X, p.Y-lv.Y) <= lv.R && !now.Before(p.LavaUntil) {
+				p.LavaUntil = now.Add(LavaWait)
+				p.ModUntil = now.Add(ModDuration)
+				if w.codeDigitsFor(p) > MinCodeDigits {
+					p.CodeMod--
+					w.assignFreshCode(p)
+					w.Events = append(w.Events, fmt.Sprintf("%s stepped in lava (-1 digit)", p.Name))
+				}
+				break
+			}
 		}
 	}
 }
@@ -321,8 +615,12 @@ func (w *World) move(p *Player, dt float64) {
 	if l == 0 {
 		return
 	}
-	nx := p.X + dx/l*MoveSpeed*dt
-	ny := p.Y + dy/l*MoveSpeed*dt
+	speed := MoveSpeed
+	if p.Dashing {
+		speed *= DashMult
+	}
+	nx := p.X + dx/l*speed*dt
+	ny := p.Y + dy/l*speed*dt
 	if !blocked(nx, p.Y) { // move one axis at a time so you slide along walls
 		p.X = nx
 	}
@@ -345,7 +643,8 @@ func (w *World) Guess(p *Player, code string, now time.Time) {
 			t.DeadUntil = now.Add(RespawnDelay)
 			t.KilledBy = p.Name
 			t.Fwd, t.Back, t.Left, t.Right = false, false, false, false
-			p.WrongStreak = 0 // a hit forgives earlier mistakes
+			p.WrongStreak = 0   // a hit forgives earlier mistakes
+			w.assignFreshCode(p) // rotate the tagger's code so the tagged player can't respawn and execute them with the old one
 			return
 		}
 	}

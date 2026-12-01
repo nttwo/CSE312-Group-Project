@@ -193,3 +193,23 @@ func TestDossierIsNeverSent(t *testing.T) {
 		t.Fatalf("the dossier leaked into the state message: %s", raw)
 	}
 }
+
+func TestKillerCodeChangesOnTag(t *testing.T) {
+	w, a, b := duel()
+	now := time.Now()
+	w.learnCodes(now) // both ann and bob learn each other's codes
+	oldAnnCode := a.Code
+
+	w.Guess(a, b.Code, now) // ann tags bob
+	if a.Code == oldAnnCode || a.Code == "" {
+		t.Fatalf("killer's code must change after tagging someone (still %q)", a.Code)
+	}
+
+	// Once bob respawns, ann's old code must no longer tag ann.
+	w.advanceRespawns(now.Add(RespawnDelay))
+	sendAway(b, a)
+	w.Guess(b, oldAnnCode, now.Add(RespawnDelay+time.Second))
+	if b.Score != 0 || !a.DeadUntil.IsZero() {
+		t.Fatal("respawned player must not be able to tag killer using killer's pre-kill code")
+	}
+}
