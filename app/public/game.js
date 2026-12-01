@@ -700,7 +700,9 @@
     const proto = location.protocol === "https:" ? "wss" : "ws";
     let welcomed = false;
     ws = new WebSocket(proto + "://" + location.host + "/ws");
+    const sock = ws; // this connection; once ws points elsewhere, its events are ignored
     ws.onmessage = (e) => {
+      if (sock !== ws) return; // an old connection we already left
       const m = JSON.parse(e.data);
       if (m.t === "welcome") {
         welcomed = true;
@@ -807,14 +809,20 @@
       if (m.board) drawBoard(m.board);
     };
     ws.onclose = (ev) => {
+      if (sock !== ws) return; // we left this connection on purpose (or a newer one replaced it): stay quiet
       clearInterval(inputTimer);
       if (!welcomed) {
         $("start").hidden = false;
         checkSession().then(() => setAuthMsg("Session expired or unauthorized. Please log in.", false));
         return;
       }
-      if (ev && ev.reason === "replaced by another session") {
-        feed("Disconnected: you joined from another tab.");
+      if (ev.code === 4001) { // the server replaced this connection with a newer one of the same user
+        feed("You joined from another tab or device.");
+        return;
+      }
+      if (ev.code === 1008) { // the login (JWT) expired
+        leaveGame();
+        checkSession().then(() => setAuthMsg("Your login expired. Log in again to play.", false));
         return;
       }
       feed("Disconnected from the server. Reload to rejoin.");
@@ -853,6 +861,7 @@
     const tb = t.createTBody();
     for (const r of rows) {
       const tr = tb.insertRow();
+      if (!r.bot && r.name === $("hudUser").textContent) tr.className = "me"; // your own row
       tr.insertCell().textContent = (r.bot ? "🤖 " : "") + r.name;
       const s = tr.insertCell(); s.textContent = r.score; s.className = "n";
       const g = tr.insertCell(); g.textContent = r.tagged; g.className = "n";
@@ -945,8 +954,50 @@
     const wantLen = aimedTargetLength();
     if (typed.length >= wantLen) submitTyped();
   }
+  // ---------- Esc menu and Tab leaderboard ----------
+  function inGame() { return $("start").hidden && !!ws; }
+  function openMenu() { if (inGame()) { $("menu").hidden = false; setBoardOpen(false); } }
+  function closeMenu() { $("menu").hidden = true; }
+  function setBoardOpen(open) { $("board").classList.toggle("open", open); }
+
+  // Back to the start screen, still logged in. Closing the socket makes the server remove us
+  // (same as closing the tab). ws = null first, so this socket's own close event stays quiet.
+  function leaveGame() {
+    const old = ws;
+    ws = null;
+    clearInterval(inputTimer);
+    if (old) old.close(1000, "left the game");
+    closeMenu();
+    setBoardOpen(false);
+    for (const k in keys) keys[k] = false;
+    typed = "";
+    dead = false;
+    $("death").hidden = true;
+    lastSpawns = -1; // so the next game jumps the camera to the new spawn point
+    if (document.pointerLockElement) document.exitPointerLock();
+    $("start").hidden = false;
+  }
+
+  // While the mouse is captured, the browser uses Esc to release it and the page never sees the
+  // key, so the menu opens when the mouse is released.
+  document.addEventListener("pointerlockchange", () => {
+    if (!document.pointerLockElement) openMenu();
+  });
+  $("menuResume").addEventListener("click", () => {
+    closeMenu();
+    if (renderer.domElement.requestPointerLock) renderer.domElement.requestPointerLock(); // a click may capture the mouse
+  });
+  $("menuExit").addEventListener("click", leaveGame);
+  $("menuLogout").addEventListener("click", () => { leaveGame(); $("logoutBtn").click(); });
+  $("menuBtn").addEventListener("click", openMenu);
+  $("boardBtn").addEventListener("click", () => setBoardOpen(!$("board").classList.contains("open")));
+  addEventListener("blur", () => setBoardOpen(false)); // Tab released in another window
+
   addEventListener("keydown", (e) => {
     if (!$("start").hidden) return;
+    if (e.key === "Escape") { $("menu").hidden ? openMenu() : closeMenu(); return; }
+    if (!$("menu").hidden) return; // the menu is open: game keys do nothing
+    if (e.key === "Tab") { setBoardOpen(true); e.preventDefault(); return; } // hold Tab: full leaderboard
     initAudio();
     const k = e.key.toLowerCase();
     if (k === "m") { $("soundBtn").click(); return; }
@@ -956,7 +1007,10 @@
     if (e.key === "`") { $("debug").hidden = !$("debug").hidden; return; }
     keys[k] = true;
   });
-  addEventListener("keyup", (e) => { keys[e.key.toLowerCase()] = false; });
+  addEventListener("keyup", (e) => {
+    if (e.key === "Tab") setBoardOpen(false);
+    keys[e.key.toLowerCase()] = false;
+  });
   renderer.domElement.addEventListener("click", () => { initAudio(); if (renderer.domElement.requestPointerLock) renderer.domElement.requestPointerLock(); });
   addEventListener("mousemove", (e) => { if (!dead && document.pointerLockElement === renderer.domElement) yaw += e.movementX * MOUSE; });
 
@@ -1055,7 +1109,7 @@
     await checkSession();
   });
   $("go").addEventListener("click", start);
-  function start() { initAudio(); $("start").hidden = true; connect(); }
+  function start() { initAudio(); closeMenu(); $("start").hidden = true; connect(); }
   checkSession();
 
   // ---------- render loop ----------
