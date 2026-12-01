@@ -1,6 +1,8 @@
 # CSE312-Group-Project
 CSE312 2026 - Group Project
 
+Deployment link: [cse312.peterlilley.dev](https://cse312.peterlilley.dev)
+
 ## Run locally
 
 Needs Docker with Docker Compose. From the repo root, copy the example env file first (one time):
@@ -57,4 +59,11 @@ Run the game rule & auth tests (needs Go 1.22+): `cd app` then `go test -race ./
    - **Full-Screen Post-Processing Pass**: The 3D scene renders first to an off-screen texture, then runs through a custom screen shader adding soft **bloom** around neon glow, a subtle edge **vignette**, and live gameplay feedback—RGB color-splitting (**chromatic aberration**) and wave glitch distortion on wrong-guess lockouts, red heat shimmer and pulsing edges when stepping in lava, red desaturation while waiting to respawn, and subtle field-of-view surges on tags and speed dashes.
    - **GPU Particle System & Optimized 40–50 Player Rendering**: Tag eliminations and powerup pickups burst into additive-blended 3D sparks simulated directly in a vertex/fragment shader with gravity and fade-out. To stay smooth for 40–50 concurrent players, all maze walls render in a single instanced draw call and powerup crystals share cached geometries, materials, and floating label sprites.
    - **3D Spatial Audio (`HRTF`) & Interactive HUD**: All game sounds—two-layer footsteps, code lock-on chimes, lockout buzzes, powerup tones, Sonar Ping sweeps, and tag explosions—are synthesized in real time via the **Web Audio API** (no audio files). Remote sounds pass through 3D `HRTF` audio panners synced to your camera position and facing angle so you can hear footsteps or tags left, right, in front of, or behind you (toggleable anytime with `M` or **Sound: On/Off**). A live Sonar radar ring and non-blocking top banner announce kills and active powerup timers without obstructing your crosshair.
-2. **Desktop App**: [for desktop app]
+
+2. **Desktop App**:
+
+   Face-Off is packaged as a PWA and published to the Microsoft Store for download:
+
+   <a href="https://apps.microsoft.com/detail/9p85h3979chf" target="_self" >
+       <img src="https://get.microsoft.com/images/en-us%20dark.svg" width="250"/>
+   </a>
