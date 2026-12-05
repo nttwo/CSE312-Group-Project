@@ -64,6 +64,6 @@ Run the game rule & auth tests (needs Go 1.22+): `cd app` then `go test -race ./
 
    Face-Off is packaged as a PWA and published to the Microsoft Store for download:
 
-   <a href="https://apps.microsoft.com/detail/9p85h3979chf" target="_self" >
+   <a href="https://apps.microsoft.com/detail/9nj5kvwc06sb" target="_self" >
        <img src="https://get.microsoft.com/images/en-us%20dark.svg" width="250"/>
    </a>
