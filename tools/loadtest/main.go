@@ -46,9 +46,19 @@ type stats struct {
 	stateMsgs int
 	bytes     int64
 	gaps      []time.Duration // time between consecutive state messages
+	freezes   []freeze        // gaps of at least freezeMin, with when they started
 	connected time.Duration
 	tags      int // times this player was tagged (from deadMs going above 0)
 }
+
+// A freeze is a gap between state messages of at least freezeMin.
+type freeze struct {
+	player int
+	start  time.Time // when the last message before the freeze arrived
+	length time.Duration
+}
+
+const freezeMin = 500 * time.Millisecond
 
 func main() {
 	base := flag.String("url", "http://localhost:8080", "site to test (http or https)")
@@ -76,7 +86,7 @@ func main() {
 			defer wg.Done()
 			time.Sleep(time.Duration(i) * *ramp / time.Duration(*players)) // stagger the joins
 			name := fmt.Sprintf("lt%s_%02d", run, i)                       // at most 12 characters
-			play(origin, wsURL, name, *duration, results[i])
+			play(origin, wsURL, name, *duration, results[i], i)
 		}(i)
 	}
 	wg.Wait()
@@ -125,7 +135,7 @@ func login(origin, name string) (string, error) {
 }
 
 // play is one simulated player: log in, connect, play for d, and record what it measured.
-func play(origin, wsURL, name string, d time.Duration, st *stats) {
+func play(origin, wsURL, name string, d time.Duration, st *stats, id int) {
 	token, err := login(origin, name)
 	if err != nil {
 		st.err = err.Error()
@@ -204,6 +214,9 @@ func play(origin, wsURL, name string, d time.Duration, st *stats) {
 		st.stateMsgs++
 		if !last.IsZero() {
 			st.gaps = append(st.gaps, now.Sub(last))
+			if now.Sub(last) >= freezeMin {
+				st.freezes = append(st.freezes, freeze{id, last, now.Sub(last)})
+			}
 		}
 		last = now
 		dead := bytes.Contains(data, []byte(`"deadMs":`)) && !bytes.Contains(data, []byte(`"deadMs":0`))
@@ -228,6 +241,7 @@ func report(results []*stats, d time.Duration) {
 	var rates []float64
 	var bytesPerSec []float64
 	reasons := map[string]int{}
+	var allFreezes []freeze
 	for _, st := range results {
 		if !st.joined {
 			failed++
@@ -244,6 +258,7 @@ func report(results []*stats, d time.Duration) {
 		rates = append(rates, float64(st.stateMsgs)/secs)
 		bytesPerSec = append(bytesPerSec, float64(st.bytes)/secs)
 		allGaps = append(allGaps, st.gaps...)
+		allFreezes = append(allFreezes, st.freezes...)
 	}
 	sort.Slice(allGaps, func(i, j int) bool { return allGaps[i] < allGaps[j] })
 	sort.Float64s(rates)
@@ -274,11 +289,31 @@ func report(results []*stats, d time.Duration) {
 	fmt.Printf("download per player:       avg %.1f KB/s\n", avg(bytesPerSec)/1024)
 	fmt.Printf("times tagged (all players): %d   (shows the game was really played)\n", tags)
 
+	reportFreezes(allFreezes, joined)
+
 	ok := failed == 0 && dropped == 0 && rates[0] >= 27 && pct(allGaps, .99) < 60*time.Millisecond
 	verdict := map[bool]string{true: "PASS", false: "FAIL"}[ok]
 	fmt.Printf("\nverdict: %s (also check the app logs for slow ticks)\n", verdict)
 
 	if !ok {
 		os.Exit(1)
+	}
+}
+
+// reportFreezes groups freezes that started within 2 s of each other and prints when each group
+// happened and how many players it hit. Many players at the same moment means a shared cause
+// (the tester's network, Cloudflare, the tunnel, the server); one or two means single connections.
+// Times are printed in UTC too, to match the server's logs.
+func reportFreezes(fs []freeze, joined int) {
+	fmt.Printf("freezes of %v or more:     %d\n", freezeMin, len(fs))
+	sort.Slice(fs, func(i, j int) bool { return fs[i].start.Before(fs[j].start) })
+	for i := 0; i < len(fs); {
+		first, players, longest := fs[i].start, map[int]bool{}, time.Duration(0)
+		for ; i < len(fs) && fs[i].start.Sub(first) <= 2*time.Second; i++ {
+			players[fs[i].player] = true
+			longest = max(longest, fs[i].length)
+		}
+		fmt.Printf("  at %s (%s UTC): %d of %d players, longest %v\n",
+			first.Format("15:04:05"), first.UTC().Format("15:04:05"), len(players), joined, longest.Round(10*time.Millisecond))
 	}
 }

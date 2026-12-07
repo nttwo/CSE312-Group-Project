@@ -51,6 +51,7 @@ shared that one connection. The server is a Raspberry Pi 4 reached through a Clo
 | - | 1 | 1 / 0 | 30.0 | 33 / 43 / 62 ms | PASS |
 | 7304 | 30 | 27 / 27 | 21.7 | - | invalid (see below) |
 | 8870 | 30 | 30 / 0 | 30.0 | 33 / 122 ms / 7.78 s | FAIL (jitter) |
+| 6976 | 30 | 30 / 0 | 30.0 | 33 / 128 ms / 7.89 s | FAIL (jitter) |
 
 - No updates were lost in the valid runs (every player got 30 a second), but with 30 players
   they arrived late in bursts, including freezes of about 4 s and 8 s. With 1 player the same
@@ -64,6 +65,8 @@ shared that one connection. The server is a Raspberry Pi 4 reached through a Clo
 - Round trip from eduroam to the Pi through Cloudflare: about 75-180 ms, and the first hop
   (laptop to Cloudflare) alone varied from 56 to 550 ms. Movement waited for that round trip, which
   is what PR #15 (client-side prediction) addresses.
+- No player was disconnected during a freeze. The app closes a connection it cannot write to for
+  2 s, so the data left the server fine and was held up later (tunnel, Cloudflare or eduroam).
 - Still unknown: what caused the multi-second freezes (eduroam Wi-Fi, the Cloudflare Tunnel, or
   the tester's shared connection). The tick logs at those times are clean.
 
@@ -73,6 +76,12 @@ shared that one connection. The server is a Raspberry Pi 4 reached through a Clo
 2. From `tools/loadtest`, run `go run . -url https://cse312.peterlilley.dev -players 30 -duration 3m -ramp 10s`.
 3. Play for those 3 minutes and watch for stutters. Compare with `-players 1`.
 4. Write down which network the tester and the player were on: the numbers depend on it.
+
+The report lists every freeze of 0.5 s or more, grouped by when it happened, for example
+`at 13:36:49 (18:36:49 UTC): 8 of 8 players, longest 4.79s`. Most or all players at once means a
+shared cause (the tester's network, Cloudflare, the tunnel); one or two players means single
+connections. Look up the UTC time in the server's logs. Note that TCP backs off after lost
+packets, so a 3 s outage shows up as a freeze of about 5 s.
 
 ### What would tell us the cause of the freezes
 
