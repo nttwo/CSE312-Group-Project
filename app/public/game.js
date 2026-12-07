@@ -707,6 +707,7 @@
       if (m.t === "welcome") {
         welcomed = true;
         myId = m.id; digits = m.digits; mapRows = m.map;
+        pred.ready = false; // a new connection: take the first server position as is
         if (m.readRange) { readRange = m.readRange; worldUniforms.uReadRange.value = readRange; }
         const lava = m.lava || [];
         lavaZones = lava;
@@ -740,6 +741,11 @@
       if (m.you.spawns !== lastSpawns) { // (re)spawned: jump there and face the way the server chose
         if (lastSpawns >= 0) playTone(440, 660, 0.16, "triangle", 0.18, null);
         lastSpawns = m.you.spawns; yaw = m.you.yaw; camPos.x = m.you.x; camPos.y = m.you.y;
+        snapPrediction(m.you.x, m.you.y);
+      } else if (!pred.ready || dead) {
+        snapPrediction(m.you.x, m.you.y); // first update, or dead: the server's position is exact
+      } else {
+        reconcile(m.you.x, m.you.y);
       }
       codeMod = m.you.codeMod || 0;
       modMs = m.you.modMs || 0;
@@ -831,9 +837,75 @@
     inputTimer = setInterval(sendInput, 50);
   }
   let lastSpawns = -1;
+  // Which movement keys are held, e.g. "1000" = forward only.
+  function moveBits() {
+    const f = !dead && !!(keys.w || keys.arrowup || touchMove.f), b = !dead && !!(keys.s || keys.arrowdown || touchMove.b);
+    const l = !dead && !!(keys.a || touchMove.l), r = !dead && !!(keys.d || touchMove.r);
+    return (f ? "1" : "0") + (b ? "1" : "0") + (l ? "1" : "0") + (r ? "1" : "0");
+  }
+  let lastMoveSent = "0000", lastEarlySend = 0;
   function sendInput() {
     if (!ws || ws.readyState !== 1) return;
-    ws.send(JSON.stringify({ t: "input", f: !dead && !!(keys.w || keys.arrowup || touchMove.f), b: !dead && !!(keys.s || keys.arrowdown || touchMove.b), l: !dead && !!(keys.a || touchMove.l), r: !dead && !!(keys.d || touchMove.r), yaw }));
+    const m = moveBits();
+    lastMoveSent = m;
+    ws.send(JSON.stringify({ t: "input", f: m[0] === "1", b: m[1] === "1", l: m[2] === "1", r: m[3] === "1", yaw }));
+  }
+  // Called every frame: when a movement key changes, send right away instead of waiting up to
+  // 50 ms for the timer. At most 10 early sends a second, so with the timer's 20 we stay at 30/s,
+  // under the server's limit of 40 (guesses share that limit, so they are never dropped).
+  function sendInputIfMoveChanged(now) {
+    if (now - lastEarlySend < 100 || moveBits() === lastMoveSent) return;
+    lastEarlySend = now;
+    sendInput();
+  }
+
+  // ---------- Client-side prediction (your own movement only) ----------
+  // The server owns your position, but waiting a network round trip (100-300 ms on campus Wi-Fi)
+  // to see yourself move feels laggy. So we move you on screen right away with the SAME rules as
+  // the server (game.go move/blocked: 3 tiles/s, x1.6 while dashing, slide along walls), and keep
+  // nudging that prediction toward what the server says. The server still decides everything.
+  const MOVE_SPEED = 3.0, DASH_MULT = 1.6, RADIUS = 0.3, HISTORY_MS = 700, SNAP_DIST = 1.5;
+  const pred = { x: 1.5, y: 1.5, ready: false };
+  const predHistory = []; // where we predicted we were over the last HISTORY_MS: {t, x, y}
+  function wallAt(x, y) {
+    const r = Math.floor(y), c = Math.floor(x);
+    return r < 0 || r >= mapRows.length || c < 0 || c >= mapRows[0].length || mapRows[r][c] === "#";
+  }
+  function blockedAt(x, y) {
+    return wallAt(x - RADIUS, y - RADIUS) || wallAt(x + RADIUS, y - RADIUS) || wallAt(x - RADIUS, y + RADIUS) || wallAt(x + RADIUS, y + RADIUS);
+  }
+  function predictMove(dt) {
+    const m = moveBits(); // "fblr", already "0000" while dead
+    if (m === "0000" || !mapRows.length) return;
+    const fx = Math.cos(yaw), fy = Math.sin(yaw), rx = -fy, ry = fx;
+    let dx = 0, dy = 0;
+    if (m[0] === "1") { dx += fx; dy += fy; }
+    if (m[1] === "1") { dx -= fx; dy -= fy; }
+    if (m[3] === "1") { dx += rx; dy += ry; }
+    if (m[2] === "1") { dx -= rx; dy -= ry; }
+    const l = Math.hypot(dx, dy);
+    if (l === 0) return;
+    const step = MOVE_SPEED * (dashMs > 0 ? DASH_MULT : 1) * dt / l;
+    const nx = pred.x + dx * step, ny = pred.y + dy * step;
+    if (!blockedAt(nx, pred.y)) pred.x = nx; // one axis at a time, like the server, to slide along walls
+    if (!blockedAt(pred.x, ny)) pred.y = ny;
+  }
+  function snapPrediction(x, y) { pred.x = x; pred.y = y; pred.ready = true; predHistory.length = 0; }
+  // The server's position is where we were about one round trip ago, so compare it with the
+  // closest point on our recent predicted path (not with where we are now). The gap is the
+  // prediction's error: fix 15% of it per server update (30 a second), so it never jumps.
+  function reconcile(sx, sy) {
+    let best = null, bestD = Infinity;
+    for (const h of predHistory) {
+      const d = (h.x - sx) * (h.x - sx) + (h.y - sy) * (h.y - sy);
+      if (d < bestD) { bestD = d; best = h; }
+    }
+    if (!best) best = { x: pred.x, y: pred.y };
+    if (Math.sqrt(Math.min(bestD, (pred.x - sx) ** 2 + (pred.y - sy) ** 2)) > SNAP_DIST) { snapPrediction(sx, sy); return; }
+    const cx = (sx - best.x) * 0.15, cy = (sy - best.y) * 0.15;
+    if (blockedAt(pred.x + cx, pred.y + cy)) return; // never nudge into a wall; the next update will try again
+    pred.x += cx; pred.y += cy;
+    for (const h of predHistory) { h.x += cx; h.y += cy; } // the path moved too, so we don't correct twice
   }
   function sendGuess(code) { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: "guess", code })); }
 
@@ -1116,6 +1188,7 @@
   let last = performance.now(), lastDebug = 0;
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    sendInputIfMoveChanged(now);
     if (!dead && keys.arrowleft) yaw -= TURN_KEYS * dt;
     if (!dead && keys.arrowright) yaw += TURN_KEYS * dt;
     if (dead) {
@@ -1134,7 +1207,14 @@
     // Smooth camera toward server position + walking footsteps (no head-bob bounce) + tag/dash FOV kick
     const k = 1 - Math.exp(-dt * 14);
     const oldCamX = camPos.x, oldCamY = camPos.y;
-    camPos.x += (camTarget.x - camPos.x) * k; camPos.y += (camTarget.y - camPos.y) * k;
+    if (pred.ready) { // show the prediction directly: it already moves smoothly every frame
+      predictMove(dt);
+      predHistory.push({ t: now, x: pred.x, y: pred.y });
+      while (predHistory.length && now - predHistory[0].t > HISTORY_MS) predHistory.shift();
+      camPos.x = pred.x; camPos.y = pred.y;
+    } else {
+      camPos.x += (camTarget.x - camPos.x) * k; camPos.y += (camTarget.y - camPos.y) * k;
+    }
     const myStep = Math.hypot(camPos.x - oldCamX, camPos.y - oldCamY);
     if (!dead && myStep > 0.001) {
       myStepDist += myStep;
