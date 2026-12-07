@@ -40,29 +40,46 @@ The tick budget is 33 ms, so even at 60 players the game loop uses about 6% of i
 Each player downloads about 17-19 KB/s. The rare long gaps came from short pauses of the
 whole Docker VM (a 38 ms one happened with only the 4 bots connected), not from game work.
 
-## Live site results (https://cse312.peterlilley.dev, run from one home connection, 7 Dec 2026)
+## Live site results (https://cse312.peterlilley.dev, 7 Dec 2026)
 
-| Players | Joined / dropped | States per player per s | Gap p50 / p99 / max | Verdict |
-| --- | --- | --- | --- | --- |
-| 1 | 1 / 0 | 30.0 | 33 / 43 / 62 ms | PASS |
-| 30 | 30 / 0 | 30.0 | 33 / 104 ms / 3.96 s | FAIL (jitter) |
+All live runs were started from one laptop on campus Wi-Fi (eduroam), so all simulated players
+shared that one connection. The server is a Raspberry Pi 4 reached through a Cloudflare Tunnel.
 
-With 30 players, a person playing on the live site at the same time noticed lag.
-No updates were lost (every player still got 30 a second), but they arrived late in bursts,
-including at least one freeze of about 4 seconds. With 1 player the same connection is smooth,
-so the lag depends on load. Still unknown: whether the cause is the live server (CPU size),
-Cloudflare, or all 30 test players sharing one home connection.
+| Run | Players | Joined / dropped | States per player per s | Gap p50 / p99 / max | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| 4706 | 30 | 30 / 0 | 30.0 | 33 / 104 ms / 3.96 s | FAIL (jitter) |
+| - | 1 | 1 / 0 | 30.0 | 33 / 43 / 62 ms | PASS |
+| 7304 | 30 | 27 / 27 | 21.7 | - | invalid (see below) |
+| 8870 | 30 | 30 / 0 | 30.0 | 33 / 122 ms / 7.78 s | FAIL (jitter) |
+
+- No updates were lost in the valid runs (every player got 30 a second), but with 30 players
+  they arrived late in bursts, including freezes of about 4 s and 8 s. With 1 player the same
+  connection is smooth. People playing during the runs noticed lag, on eduroam and on phone data.
+- Run 7304 does not count: the laptop was tethered to a phone, so all 30 players went through one
+  cellular link. The server closed connections whose heartbeat replies stopped arriving (they
+  ended after exactly 30 s), which is the intended behaviour for dead connections.
+- **The server is not the bottleneck.** The Pi's app logs during the runs: 0 slow ticks, about
+  0.8-1.0 ms per tick (max ~8 ms) with 34 players, against a 33 ms budget; about 30% CPU per core
+  while 30 accounts registered.
+- Round trip from eduroam to the Pi through Cloudflare: about 75-180 ms, and the first hop
+  (laptop to Cloudflare) alone varied from 56 to 550 ms. Movement waited for that round trip, which
+  is what PR #15 (client-side prediction) addresses.
+- Still unknown: what caused the multi-second freezes (eduroam Wi-Fi, the Cloudflare Tunnel, or
+  the tester's shared connection). The tick logs at those times are clean.
 
 ### Reproduce it
 
 1. Open https://cse312.peterlilley.dev on your phone and log in.
 2. From `tools/loadtest`, run `go run . -url https://cse312.peterlilley.dev -players 30 -duration 3m -ramp 10s`.
 3. Play for those 3 minutes and watch for stutters. Compare with `-players 1`.
+4. Write down which network the tester and the player were on: the numbers depend on it.
 
-### What would tell us the cause
+### What would tell us the cause of the freezes
 
-- **Server owner:** during the run, watch `docker compose logs -f app` for `slow tick` warnings and
-  the `ticks in the last minute` summary, and `docker stats` / `top` for CPU. Slow ticks or a CPU at
-  100% mean the server is too small; quiet logs mean the delay is in the network or Cloudflare.
-- **Anyone else:** play from your own connection (not the tester's Wi-Fi) while someone else runs the
-  test. If you also lag, the server or Cloudflare is the cause; if only the tester lags, it is their network.
+- **Server owner, during a run:** `journalctl -fu cloudflared` for tunnel errors or reconnects,
+  `docker compose logs -f app` for `slow tick` warnings, and whether the Pi is on Wi-Fi or Ethernet
+  (`ip -br link`). Then run the same test on the Pi against `http://localhost:8080`: if that is
+  smooth, everything left is network.
+- **Anyone else:** play from a different network than the tester while the test runs. If you also
+  freeze at the same moments, the cause is the tunnel or the Pi's connection; if only the tester
+  does, it is the tester's network.
